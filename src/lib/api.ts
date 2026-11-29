@@ -76,6 +76,7 @@ export const api = {
     request<{
       supabaseEnabled: boolean;
       providers?: { email: boolean; google: boolean; facebook: boolean };
+      configError?: string;
     }>('/api/auth/config'),
   quickDemoLogin: (userId: string) =>
     request<{ token: string; user: UserProfile }>('/api/auth/quick-demo', {

@@ -175,7 +175,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         )}
 
-        <div className="mt-auto pt-3 border-t border-[var(--sf-border)]">
+        <div className={hasActiveProject ? 'pt-3 border-t border-[var(--sf-border)]' : ''}>
           <nav aria-label="Điều hướng chung" className="space-y-0.5">
             {globalNav.map((item) => {
               const Icon = item.icon;

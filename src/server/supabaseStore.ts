@@ -327,6 +327,7 @@ export interface SupabaseProvidersStatus {
   email: boolean;
   google: boolean;
   facebook: boolean;
+  error?: string;
 }
 
 export async function getSupabaseEnabledProviders(
@@ -341,7 +342,20 @@ export async function getSupabaseEnabledProviders(
       headers: { apikey: anonKey },
     });
     if (!res.ok) {
-      return { email: true, google: false, facebook: false };
+      const errBody = (await res.json().catch(() => ({}))) as {
+        message?: string;
+        msg?: string;
+        error_description?: string;
+      };
+      const detail = errBody.message || errBody.msg || errBody.error_description || '';
+      return {
+        email: true,
+        google: false,
+        facebook: false,
+        error: `Không kết nối được Supabase Auth (HTTP ${res.status}${
+          detail ? `: ${detail}` : ''
+        }). Hãy kiểm tra lại SUPABASE_URL và SUPABASE_ANON_KEY trong biến môi trường/Secrets của server.`,
+      };
     }
     const data = (await res.json()) as { external?: Record<string, boolean> };
     const ext = data.external || {};
@@ -350,8 +364,16 @@ export async function getSupabaseEnabledProviders(
       google: Boolean(ext.google),
       facebook: Boolean(ext.facebook),
     };
-  } catch {
-    return { email: true, google: false, facebook: false };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    return {
+      email: true,
+      google: false,
+      facebook: false,
+      error: `Không kết nối được tới SUPABASE_URL${
+        msg ? ` (${msg})` : ''
+      }. Hãy kiểm tra lại giá trị SUPABASE_URL trong biến môi trường/Secrets.`,
+    };
   }
 }
 
@@ -362,6 +384,9 @@ export async function getSupabaseOAuthUrl(
 ): Promise<string> {
   const label = provider === 'google' ? 'Google' : 'Facebook';
   const providers = await getSupabaseEnabledProviders(env);
+  if (providers.error) {
+    throw new Error(providers.error);
+  }
   if (!providers[provider]) {
     throw new Error(
       `Đăng nhập ${label} chưa được bật trên dự án Supabase. Vui lòng bật ${label} trong Supabase Dashboard → Authentication → Providers (hoặc đăng nhập bằng Email & Mật khẩu).`

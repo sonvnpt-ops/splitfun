@@ -29,6 +29,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     google: boolean;
     facebook: boolean;
   }>({ email: true, google: true, facebook: true });
+  const [configError, setConfigError] = useState<string | null>(null);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [mode, setMode] = useState<AuthMode>('login');
   const [otpPurpose, setOtpPurpose] = useState<'register' | 'forgot' | 'unlock'>('register');
@@ -53,6 +54,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         setSupabaseEnabled(cfg.supabaseEnabled);
         if (cfg.providers) {
           setOauthProviders(cfg.providers);
+        }
+        setConfigError(cfg.configError || null);
+        if (cfg.configError) {
+          setError(cfg.configError);
         }
         if (cfg.supabaseEnabled) {
           setEmail((prev) => (prev === 'son@splitfun.vn' ? '' : prev));
@@ -131,6 +136,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   const handleOAuth = async (provider: 'google' | 'facebook') => {
     setError(null);
+    if (supabaseEnabled && configError) {
+      setError(configError);
+      return;
+    }
     if (supabaseEnabled && !oauthProviders[provider]) {
       const label = provider === 'google' ? 'Google' : 'Facebook';
       setError(
@@ -377,7 +386,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     {isEn ? 'Continue with Facebook' : 'Tiếp tục với Facebook'}
                   </button>
                 </div>
-                {supabaseEnabled && (!oauthProviders.google || !oauthProviders.facebook) && (
+                {supabaseEnabled && !configError && (!oauthProviders.google || !oauthProviders.facebook) && (
                   <p className="text-xs text-[var(--sf-muted)]">
                     {isEn
                       ? 'Note: Enable Google/Facebook in Supabase Authentication → Providers to activate social login.'

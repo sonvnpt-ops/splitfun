@@ -367,7 +367,15 @@ apiApp.get('/api/auth/config', async (c) => {
     });
   }
   const providers = await getSupabaseEnabledProviders(c.env.env);
-  return c.json({ supabaseEnabled: true, providers });
+  return c.json({
+    supabaseEnabled: true,
+    providers: {
+      email: providers.email,
+      google: providers.google,
+      facebook: providers.facebook,
+    },
+    ...(providers.error ? { configError: providers.error } : {}),
+  });
 });
 
 apiApp.post('/api/auth/quick-demo', async (c) => {
