@@ -150,6 +150,7 @@ export const api = {
   createProject: (payload: {
     name: string;
     currency: Currency;
+    status?: ProjectStatus;
     expenseLimitMinor?: number | null;
     startDate?: string | null;
     endDate?: string | null;

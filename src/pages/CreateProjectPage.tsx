@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, ArrowLeft, Plus, X } from 'lucide-react';
 import { api } from '../lib/api';
-import type { Currency, Locale, ProjectCardDTO } from '../shared/types';
+import type { Currency, Locale, ProjectCardDTO, ProjectStatus } from '../shared/types';
 
 const DEFAULT_CATEGORIES = [
   'Di chuyển',
@@ -31,6 +31,7 @@ export const CreateProjectPage: React.FC<CreateProjectPageProps> = ({
   const [cloneSourceId, setCloneSourceId] = useState(existingProjects[0]?.project.id ?? '');
   const [name, setName] = useState('');
   const [currency, setCurrency] = useState<Currency>('VND');
+  const [status, setStatus] = useState<'preparing' | 'active'>('active');
   const [limitInput, setLimitInput] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -75,6 +76,7 @@ export const CreateProjectPage: React.FC<CreateProjectPageProps> = ({
       const res = await api.createProject({
         name: name.trim(),
         currency,
+        status,
         expenseLimitMinor,
         startDate: startDate || null,
         endDate: endDate || null,
@@ -242,6 +244,34 @@ export const CreateProjectPage: React.FC<CreateProjectPageProps> = ({
               placeholder={isEn ? 'Unlimited' : 'Không giới hạn'}
               className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--sf-border)] bg-[var(--sf-surface)] text-[var(--sf-ink)] num"
             />
+          </div>
+        </div>
+
+        <div>
+          <span className="block text-sm font-semibold text-[var(--sf-ink)] mb-1">
+            {isEn ? 'Initial status' : 'Trạng thái ban đầu'}
+          </span>
+          <div className="inline-flex rounded-xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-1">
+            {(
+              [
+                ['preparing', isEn ? 'Preparing' : 'Chuẩn bị'],
+                ['active', isEn ? 'Active' : 'Đang hoạt động'],
+              ] as const
+            ).map(([st, label]) => (
+              <button
+                key={st}
+                type="button"
+                aria-pressed={status === st}
+                onClick={() => setStatus(st)}
+                className={`min-h-[36px] px-4 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 ${
+                  status === st
+                    ? 'bg-[var(--sf-primary)] text-[var(--sf-on-primary)]'
+                    : 'text-[var(--sf-muted)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
 

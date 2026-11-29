@@ -317,48 +317,77 @@ export const ProjectSettingsPage: React.FC<ProjectSettingsPageProps> = ({
           <div className="space-y-4">
             <p className="text-sm text-[var(--sf-ink)]">
               {isEn
-                ? 'Ending a project locks all expenses and fund transactions and blocks new members, while settlement confirmations and reminders remain available.'
-                : 'Khi kết thúc dự án: khóa thêm/sửa/xóa khoản chi và giao dịch quỹ, không nhận thêm thành viên. Vẫn xem được báo cáo, xác nhận thanh toán và gửi nhắc quyết toán.'}
+                ? 'Choose the current lifecycle status for this project. Ending a project locks all expenses and fund transactions and blocks new members, while settlement confirmations and reminders remain available.'
+                : 'Chọn trạng thái hiện tại cho dự án. Khi kết thúc dự án: khóa thêm/sửa/xóa khoản chi và giao dịch quỹ, không nhận thêm thành viên; vẫn xem được báo cáo, xác nhận thanh toán và gửi nhắc quyết toán.'}
             </p>
-            {project.status === 'preparing' && (
-              <button
-                type="button"
-                disabled={isOffline}
-                onClick={() => handleChangeStatus('active')}
-                className="min-h-[44px] px-5 rounded-xl bg-[var(--sf-primary)] text-[var(--sf-on-primary)] text-sm font-semibold"
-              >
-                {isEn ? 'Start Project (Active)' : 'Bắt đầu hoạt động'}
-              </button>
+
+            {project.status === 'ended' && settlementPayments.length > 0 && (
+              <p className="text-xs text-[var(--sf-warn)]">
+                {isEn
+                  ? `Note: ${settlementPayments.length} member(s) already have confirmed settlement payments.`
+                  : `Lưu ý: Đã có ${settlementPayments.length} thành viên được xác nhận thanh toán quyết toán.`}
+              </p>
             )}
-            {project.status === 'active' && (
-              <button
-                type="button"
-                disabled={isOffline}
-                onClick={() => setEndModal(true)}
-                className="min-h-[44px] px-5 rounded-xl bg-[var(--sf-primary)] text-[var(--sf-on-primary)] text-sm font-semibold"
-              >
-                {isEn ? 'End Project' : 'Kết thúc dự án'}
-              </button>
-            )}
-            {project.status === 'ended' && (
-              <div className="space-y-3">
-                {settlementPayments.length > 0 && (
-                  <p className="text-xs text-[var(--sf-warn)]">
-                    {isEn
-                      ? `Warning: ${settlementPayments.length} member(s) already have confirmed settlement payments.`
-                      : `Lưu ý: Đã có ${settlementPayments.length} thành viên được xác nhận thanh toán quyết toán.`}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  disabled={isOffline}
-                  onClick={() => handleChangeStatus('active')}
-                  className="min-h-[44px] px-5 rounded-xl bg-[var(--sf-primary)] text-[var(--sf-on-primary)] text-sm font-semibold"
-                >
-                  {isEn ? 'Reopen Project' : 'Mở lại dự án'}
-                </button>
-              </div>
-            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {(
+                [
+                  {
+                    key: 'preparing' as const,
+                    label: isEn ? 'Preparing' : 'Chuẩn bị',
+                    desc: isEn
+                      ? 'Planning & inviting members before the trip'
+                      : 'Lên kế hoạch & mời thành viên trước chuyến đi',
+                  },
+                  {
+                    key: 'active' as const,
+                    label: isEn ? 'Active' : 'Đang hoạt động',
+                    desc: isEn
+                      ? 'Recording expenses, advances, and splits'
+                      : 'Ghi nhận khoản chi, quỹ tạm ứng và chia tiền',
+                  },
+                  {
+                    key: 'ended' as const,
+                    label: isEn ? 'Ended' : 'Đã kết thúc',
+                    desc: isEn
+                      ? 'Locks expenses; settle final balances'
+                      : 'Khóa khoản chi để đối chiếu và quyết toán',
+                  },
+                ] as const
+              ).map((item) => {
+                const isCurrent = project.status === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    disabled={isOffline || isCurrent}
+                    aria-pressed={isCurrent}
+                    onClick={() => {
+                      if (item.key === 'ended') {
+                        setEndModal(true);
+                      } else {
+                        handleChangeStatus(item.key);
+                      }
+                    }}
+                    className={`text-left rounded-xl border p-4 transition-colors ${
+                      isCurrent
+                        ? 'border-[var(--sf-primary)] bg-[var(--sf-primary-soft)]'
+                        : 'border-[var(--sf-border)] hover:bg-[var(--sf-surface-subtle)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-[var(--sf-ink)]">{item.label}</span>
+                      {isCurrent && (
+                        <span className="text-[11px] font-semibold text-[var(--sf-primary)]">
+                          {isEn ? 'Current' : 'Hiện tại'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-[var(--sf-muted)] mt-1">{item.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 

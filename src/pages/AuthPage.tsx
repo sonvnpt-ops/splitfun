@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Database, KeyRound, Mail, UserCheck } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Database, KeyRound, Mail } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { Locale, UserProfile } from '../shared/types';
 
@@ -10,13 +10,6 @@ interface AuthPageProps {
 }
 
 type AuthMode = 'login' | 'register' | 'forgot' | 'otp';
-
-const DEMO_USERS = [
-  { id: 'u-son', name: 'Sơn', desc: 'Chủ dự án · Thủ quỹ · Admin hệ thống' },
-  { id: 'u-sanh', name: 'Sanh', desc: 'Quản trị viên (Đà Lạt) · Chủ dự án (Tokyo USD)' },
-  { id: 'u-lu', name: 'Lư', desc: 'Thành viên (chưa có QR)' },
-  { id: 'u-phuong', name: 'Phượng', desc: 'Thành viên (đã có QR)' },
-];
 
 export const AuthPage: React.FC<AuthPageProps> = ({
   locale,
@@ -30,10 +23,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     facebook: boolean;
   }>({ email: true, google: true, facebook: true });
   const [configError, setConfigError] = useState<string | null>(null);
-  const [configLoaded, setConfigLoaded] = useState(false);
   const [mode, setMode] = useState<AuthMode>('login');
   const [otpPurpose, setOtpPurpose] = useState<'register' | 'forgot' | 'unlock'>('register');
-  const [email, setEmail] = useState('son@splitfun.vn');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -59,13 +51,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         if (cfg.configError) {
           setError(cfg.configError);
         }
-        if (cfg.supabaseEnabled) {
-          setEmail((prev) => (prev === 'son@splitfun.vn' ? '' : prev));
-        }
-        setConfigLoaded(true);
       })
       .catch(() => {
-        if (active) setConfigLoaded(true);
+        // ignore config fetch error
       });
     return () => {
       active = false;
@@ -120,19 +108,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, [onAuthenticated, isEn]);
-
-  const handleQuickDemo = async (userId: string) => {
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await api.quickDemoLogin(userId);
-      onAuthenticated(res.token, res.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Lỗi đăng nhập');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleOAuth = async (provider: 'google' | 'facebook') => {
     setError(null);
@@ -282,59 +257,24 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </p>
           </div>
 
-          {configLoaded && supabaseEnabled ? (
-            <section
-              aria-label={isEn ? 'Cloud persistence' : 'Lưu trữ đồng bộ Supabase'}
-              className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-5 space-y-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-[var(--sf-ink)]">
-                  {isEn
-                    ? 'Synced with Supabase Auth & PostgreSQL'
-                    : 'Đồng bộ xác thực & dữ liệu trên Supabase'}
-                </h2>
-                <Database className="w-4 h-4 text-[var(--sf-primary)]" />
-              </div>
-              <p className="text-xs text-[var(--sf-muted)] leading-relaxed">
+          <section
+            aria-label={isEn ? 'Cloud persistence' : 'Lưu trữ đồng bộ Supabase'}
+            className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-5 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-[var(--sf-ink)]">
                 {isEn
-                  ? 'Sign in or create an account to persist your trips, fund records, receipts, and settlement balances across devices.'
-                  : 'Đăng nhập hoặc tạo tài khoản mới để lưu toàn bộ chuyến đi, quỹ tạm ứng, hóa đơn và lịch sử quyết toán trên cơ sở dữ liệu đám mây.'}
-              </p>
-            </section>
-          ) : (
-            <section
-              aria-label={isEn ? 'Quick demo sign-in' : 'Đăng nhập nhanh tài khoản mẫu'}
-              className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-5 space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-[var(--sf-ink)]">
-                  {isEn
-                    ? 'Quick Demo Access (Đà Lạt 11/2026)'
-                    : 'Đăng nhập nhanh dữ liệu mẫu (Đà Lạt 11/2026)'}
-                </h2>
-                <UserCheck className="w-4 h-4 text-[var(--sf-primary)]" />
-              </div>
-              <p className="text-xs text-[var(--sf-muted)]">
-                {isEn
-                  ? 'Pick any member role to test full permissions and settlement views immediately.'
-                  : 'Chọn một vai trò để trải nghiệm ngay quyền Thủ quỹ, Quản trị viên hoặc Thành viên.'}
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                {DEMO_USERS.map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    disabled={loading}
-                    onClick={() => handleQuickDemo(u.id)}
-                    className="min-h-[52px] text-left rounded-xl border border-[var(--sf-border)] px-3.5 py-2.5 hover:bg-[var(--sf-primary-soft)] hover:border-[var(--sf-primary)] transition-colors"
-                  >
-                    <div className="text-sm font-semibold text-[var(--sf-ink)]">{u.name}</div>
-                    <div className="text-xs text-[var(--sf-muted)] line-clamp-1">{u.desc}</div>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+                  ? 'Synced with Supabase Auth & PostgreSQL'
+                  : 'Đồng bộ xác thực & dữ liệu trên Supabase'}
+              </h2>
+              <Database className="w-4 h-4 text-[var(--sf-primary)]" />
+            </div>
+            <p className="text-xs text-[var(--sf-muted)] leading-relaxed">
+              {isEn
+                ? 'Sign in or create an account to persist your trips, fund records, receipts, and settlement balances across devices.'
+                : 'Đăng nhập hoặc tạo tài khoản mới để lưu toàn bộ chuyến đi, quỹ tạm ứng, hóa đơn và lịch sử quyết toán trên cơ sở dữ liệu đám mây.'}
+            </p>
+          </section>
         </div>
 
         {/* Right standard auth card */}
@@ -487,9 +427,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={
-                      mode === 'login' && !supabaseEnabled ? 'Mặc định mẫu: SplitFun123' : '••••••••'
-                    }
+                    placeholder="••••••••"
                     className="w-full min-h-[44px] pl-10 pr-3 rounded-xl border border-[var(--sf-border)] bg-[var(--sf-surface)] text-[var(--sf-ink)]"
                   />
                 </div>

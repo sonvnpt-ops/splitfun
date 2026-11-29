@@ -951,10 +951,11 @@ apiApp.get('/api/projects', requireAuthMiddleware, (c) => {
 apiApp.post('/api/projects', requireAuthMiddleware, async (c) => {
   const db = c.get('db');
   const user = c.get('user');
-  const { name, currency, expenseLimitMinor, startDate, endDate, categories, cloneFromProjectId } =
+  const { name, currency, status, expenseLimitMinor, startDate, endDate, categories, cloneFromProjectId } =
     (await c.req.json()) as {
       name: string;
       currency: Currency;
+      status?: ProjectStatus;
       expenseLimitMinor?: number | null;
       startDate?: string | null;
       endDate?: string | null;
@@ -971,12 +972,14 @@ apiApp.post('/api/projects', requireAuthMiddleware, async (c) => {
     finalCats = [...db.projects[cloneFromProjectId].categories];
   }
 
+  const initialStatus: ProjectStatus =
+    status === 'preparing' || status === 'active' ? status : 'active';
   const id = 'p-' + crypto.randomUUID().slice(0, 8);
   const now = new Date().toISOString();
   const project: Project = {
     id,
     name: name.trim(),
-    status: 'active',
+    status: initialStatus,
     currency: currency === 'USD' ? 'USD' : 'VND',
     expenseLimitMinor: expenseLimitMinor ?? null,
     startDate: startDate || null,

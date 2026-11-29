@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -8,9 +8,10 @@ import {
   Users,
 } from 'lucide-react';
 import { CategoryBreakdownChart, PaidVsOwedBars } from '../components/Charts';
+import { Modal } from '../components/Modal';
 import { api } from '../lib/api';
 import { formatDate, formatMoney } from '../lib/format';
-import type { Locale, ProjectDetailDTO } from '../shared/types';
+import type { Locale, ProjectDetailDTO, ProjectStatus } from '../shared/types';
 
 interface DashboardPageProps {
   detail: ProjectDetailDTO;
@@ -39,7 +40,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const treasurer = detail.members.find((m) => m.userId === project.treasurerId);
   const myBalance = balances.find((b) => b.userId === currentUserId);
   const isAdminOnly = detail.myRole === 'admin' && !detail.isTreasurer;
+  const isOwner = detail.myRole === 'owner';
   const isLeftOrRemoved = detail.myStatus !== 'active';
+  const [endModalOpen, setEndModalOpen] = useState(false);
+  const [statusUpdating, setStatusUpdating] = useState(false);
 
   const progressPct =
     summary.totalNonTreasurerCount > 0
@@ -55,6 +59,29 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Lỗi xác nhận');
+    }
+  };
+
+  const applyStatusChange = async (nextStatus: ProjectStatus) => {
+    if (nextStatus === project.status || statusUpdating) return;
+    setStatusUpdating(true);
+    try {
+      await api.changeProjectStatus(project.id, nextStatus);
+      setEndModalOpen(false);
+      onToast(
+        nextStatus === 'ended'
+          ? isEn
+            ? 'Project ended; expenses locked'
+            : 'Đã kết thúc dự án và khóa khoản chi'
+          : isEn
+          ? 'Project status updated'
+          : 'Đã cập nhật trạng thái dự án'
+      );
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Lỗi đổi trạng thái');
+    } finally {
+      setStatusUpdating(false);
     }
   };
 
@@ -89,17 +116,62 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </p>
         </div>
 
-        {!isLeftOrRemoved && project.status !== 'ended' && (
-          <button
-            type="button"
-            disabled={isOffline}
-            onClick={() => onNavigate('add')}
-            className="min-h-[44px] px-4 rounded-xl bg-[var(--sf-primary)] text-[var(--sf-on-primary)] text-sm font-semibold hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            {isEn ? 'Add Expense' : 'Thêm khoản chi'}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isOwner && (
+            <div
+              role="group"
+              aria-label={isEn ? 'Project status' : 'Trạng thái dự án'}
+              className="inline-flex rounded-xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-1"
+            >
+              {(
+                [
+                  ['preparing', isEn ? 'Preparing' : 'Chuẩn bị'],
+                  ['active', isEn ? 'Active' : 'Đang hoạt động'],
+                  ['ended', isEn ? 'Ended' : 'Đã kết thúc'],
+                ] as const
+              ).map(([st, label]) => {
+                const active = project.status === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    disabled={isOffline || statusUpdating}
+                    aria-pressed={active}
+                    onClick={() => {
+                      if (st === project.status) return;
+                      if (st === 'ended') {
+                        setEndModalOpen(true);
+                      } else {
+                        applyStatusChange(st);
+                      }
+                    }}
+                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
+                      active
+                        ? st === 'ended'
+                          ? 'bg-[var(--sf-neg)] text-white'
+                          : 'bg-[var(--sf-primary)] text-[var(--sf-on-primary)]'
+                        : 'text-[var(--sf-muted)] hover:text-[var(--sf-ink)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {!isLeftOrRemoved && project.status !== 'ended' && (
+            <button
+              type="button"
+              disabled={isOffline}
+              onClick={() => onNavigate('add')}
+              className="min-h-[44px] px-4 rounded-xl bg-[var(--sf-primary)] text-[var(--sf-on-primary)] text-sm font-semibold hover:brightness-110 disabled:opacity-50 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              {isEn ? 'Add Expense' : 'Thêm khoản chi'}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* R-2.5 Fund unreconciled warning after Admin role reassignment */}
@@ -412,6 +484,38 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             )}
           </section>
         </>
+      )}
+
+      {endModalOpen && (
+        <Modal
+          title={isEn ? 'End Project?' : 'Kết thúc dự án?'}
+          onClose={() => setEndModalOpen(false)}
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-[var(--sf-muted)]">
+              {isEn
+                ? `All ${expenses.length} expenses and fund transactions will be locked. You can still confirm settlements or reopen the project later.`
+                : `Toàn bộ ${expenses.length} khoản chi và giao dịch quỹ sẽ bị khóa. Bạn vẫn có thể xác nhận quyết toán hoặc mở lại dự án sau này.`}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEndModalOpen(false)}
+                className="min-h-[44px] px-4 rounded-xl border border-[var(--sf-border)] text-sm font-semibold"
+              >
+                {isEn ? 'Cancel' : 'Hủy'}
+              </button>
+              <button
+                type="button"
+                disabled={statusUpdating}
+                onClick={() => applyStatusChange('ended')}
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--sf-neg)] text-white text-sm font-semibold disabled:opacity-50"
+              >
+                {isEn ? 'Confirm End' : 'Kết thúc dự án'}
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );
