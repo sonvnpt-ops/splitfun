@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chia tiền nhóm – Prototype</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap">
+<style>
+:root{--bg:#F5F6F1;--sf:#fff;--ink:#0F1B33;--mut:#566074;--pri:#1D4ED8;--onp:#fff;--pos:#15803D;--neg:#B91C1C;--bd:#DDE1E8;--soft:#EAF0FE;--ok:#E6F4EA;--bad:#FBEAEA;color-scheme:light dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0B1220;--sf:#131C30;--ink:#E8ECF5;--mut:#9DA9BF;--pri:#7BA7FF;--onp:#0B1220;--pos:#4ADE80;--neg:#F87171;--bd:#26324A;--soft:#18264A;--ok:#10281A;--bad:#321516}}
+:root[data-theme=dark]{--bg:#0B1220;--sf:#131C30;--ink:#E8ECF5;--mut:#9DA9BF;--pri:#7BA7FF;--onp:#0B1220;--pos:#4ADE80;--neg:#F87171;--bd:#26324A;--soft:#18264A;--ok:#10281A;--bad:#321516}
+*{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--ink);font:400 16px/1.5 'Source Sans 3',system-ui,sans-serif}
+h1,h2,h3,.num,.brand{font-family:Lexend,system-ui,sans-serif;margin:0;letter-spacing:-.01em}
+h1{font-size:24px}h2{font-size:17px}h3{font-size:15px}.num{font-variant-numeric:tabular-nums;font-weight:600}.mut{color:var(--mut)}.sm{font-size:14px}
+.app{display:grid;grid-template-columns:1fr;min-height:100vh}.side{display:none}
+main{padding:16px 16px 100px;width:100%;max-width:1040px;margin:0 auto}
+.bnav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,1fr);background:var(--sf);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom,0px);z-index:5}
+.bnav button,.side button.nv{min-height:56px;border:0;background:none;color:var(--mut);font:600 12px 'Source Sans 3',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer}
+.bnav button[aria-current=page],.side button[aria-current=page]{color:var(--pri)}
+.bnav .add span.fab{background:var(--pri);color:var(--onp);border-radius:99px;width:44px;height:44px;display:grid;place-items:center;margin-top:-18px;box-shadow:0 4px 12px rgba(0,0,0,.2)}
+.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+@media(min-width:900px){.app{grid-template-columns:240px 1fr}.side{display:flex;flex-direction:column;gap:4px;padding:24px 16px;border-right:1px solid var(--bd);background:var(--sf);position:sticky;top:0;height:100vh}
+.bnav{display:none}main{padding:28px 36px}.side button.nv{flex-direction:row;justify-content:flex-start;gap:12px;padding:0 12px;border-radius:10px;font-size:15px;min-height:44px}.side button.nv:hover{background:var(--soft)}.side button[aria-current=page]{background:var(--soft)}}
+.brand{font-size:19px;font-weight:700;padding:0 12px 16px}.brand b{color:var(--pri)}
+:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--bd);background:var(--sf);color:var(--ink);font:600 15px 'Source Sans 3',sans-serif;cursor:pointer;display:inline-flex;gap:8px;align-items:center;justify-content:center;transition:background .15s,transform .1s}
+.btn:hover{background:var(--soft)}.btn:active{transform:scale(.98)}.btn.p{background:var(--pri);color:var(--onp);border-color:var(--pri)}.btn.p:hover{filter:brightness(1.1)}.btn[disabled]{opacity:.5;cursor:not-allowed}
+.card{background:var(--sf);border:1px solid var(--bd);border-radius:16px;padding:16px}
+.chip{display:inline-flex;gap:4px;align-items:center;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;background:var(--soft);color:var(--pri)}.chip.ok{background:var(--ok);color:var(--pos)}.chip.bad{background:var(--bad);color:var(--neg)}.chip .ic{width:14px;height:14px}
+.top{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;margin-bottom:16px}
+.seg{display:inline-flex;border:1px solid var(--bd);border-radius:10px;overflow:hidden;background:var(--sf)}.seg button{min-height:44px;padding:0 14px;border:0;background:none;color:var(--mut);font:600 14px 'Source Sans 3',sans-serif;cursor:pointer}.seg button[aria-pressed=true]{background:var(--pri);color:var(--onp)}
+.g{display:grid;gap:12px}.g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}.g3{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.perf{border-top:2px dashed var(--bd);margin:14px -16px;position:relative}
+.hero .big{font-size:clamp(30px,8vw,44px);line-height:1.1}
+.row{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.bar{height:8px;border-radius:9px;background:var(--bd);overflow:hidden}.bar i{display:block;height:100%;background:var(--pri);transition:width .4s}.bar.o i{background:var(--pos)}
+.li{padding:12px 0;border-top:1px solid var(--bd)}.li:first-child{border-top:0}
+.av{width:40px;height:40px;border-radius:99px;background:var(--soft);color:var(--pri);display:grid;place-items:center;font:600 15px Lexend,sans-serif;flex:none}
+label,.lb{font-weight:600;font-size:14px;display:block;margin-bottom:4px}
+input[type=text],input[type=date],select{width:100%;min-height:44px;padding:0 12px;border:1px solid var(--bd);border-radius:10px;background:var(--sf);color:var(--ink);font:400 16px 'Source Sans 3',sans-serif}
+input[aria-invalid=true]{border-color:var(--neg)}.err{color:var(--neg);font-size:14px;margin-top:4px;display:flex;gap:6px;align-items:center}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--bd);border-radius:10px;cursor:pointer;background:var(--sf)}.chk input{width:20px;height:20px;accent-color:var(--pri)}.chk:has(input:checked){background:var(--soft);border-color:var(--pri)}
+.sum{border:2px solid var(--neg);border-radius:12px;padding:12px 16px;margin-bottom:16px;background:var(--bad)}.sum a{color:var(--neg);font-weight:600}
+.th{position:relative;width:76px;height:76px;border-radius:10px;overflow:hidden;border:1px solid var(--bd)}.th img{width:100%;height:100%;object-fit:cover}.th button{position:absolute;top:2px;right:2px;width:28px;height:28px;border-radius:99px;border:0;background:rgba(0,0,0,.65);color:#fff;cursor:pointer;display:grid;place-items:center}
+.bk{position:fixed;inset:0;background:rgba(5,10,25,.6);display:grid;place-items:center;padding:16px;z-index:20}.md{background:var(--sf);border-radius:18px;padding:20px;max-width:380px;width:100%}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;z-index:30;font-weight:600}
+.stick{position:sticky;bottom:72px;background:var(--bg);padding:12px 0;display:flex;gap:12px;justify-content:flex-end}
+@media(min-width:900px){.stick{bottom:0}}
+input[type=password],textarea{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--bd);border-radius:10px;background:var(--sf);color:var(--ink);font:400 16px 'Source Sans 3',sans-serif}textarea{min-height:110px}.seg{max-width:100%;overflow-x:auto}.side{overflow:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;border-top:1px solid var(--bd);font-size:14px}.stp{height:6px;flex:1;border-radius:9px;background:var(--bd)}.stp.on{background:var(--pri)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<script>
+const {useState,useMemo,useRef,useEffect}=React;
+const h=htm.bind(React.createElement);
+const fmt=n=>new Intl.NumberFormat('vi-VN').format(Math.round(n))+' ₫';
+const MEM=['Sơn','Sanh','Lư','Phượng'],TQ='Sơn',ME='Phượng',LIM=10e6,ADV=4e6;
+const CATS=['Di chuyển','Ăn uống','Lưu trú','Vui chơi/tham quan','Mua sắm','Chi phí khác'];
+const IC={home:'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',plus:'M12 5v14M5 12h14',list:'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',wallet:'M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 7l2-3h12v3M16 14h2',scale:'M12 3v18M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z',check:'M5 12l5 5 9-10',x:'M6 6l12 12M18 6L6 18',qr:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2z',bell:'M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0',img:'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4',alert:'M12 8v5M12 17h.01M10.3 3.9L2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'};
+const Ic=({n})=>h`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d=${IC[n]}/></svg>`;
+const seed=[
+ {id:1,d:'2026-11-20',t:'Vé máy bay Hà Nội – Đà Lạt',c:CATS[0],p:'Sơn',a:6400000,w:[...MEM]},
+ {id:2,d:'2026-11-20',t:'Khách sạn 3 đêm',c:CATS[2],p:'Sanh',a:4500000,w:[...MEM]},
+ {id:3,d:'2026-11-21',t:'Taxi sân bay',c:CATS[0],p:'Lư',a:360000,w:['Sơn','Lư','Phượng']},
+ {id:4,d:'2026-11-21',t:'Lẩu gà lá é',c:CATS[1],p:'Phượng',a:1260000,w:[...MEM]},
+ {id:5,d:'2026-11-22',t:'Vé vườn hoa thành phố',c:CATS[3],p:'Sanh',a:280000,w:['Sanh','Phượng']}];
+const calc=ex=>{const b=Object.fromEntries(MEM.map(m=>[m,{paid:0,owed:0}]));ex.forEach(e=>{b[e.p].paid+=e.a;e.w.forEach(m=>b[m].owed+=e.a/e.w.length)});return b};
+const net=(b,m)=>b[m].paid-b[m].owed;
+
+function Modal({title,onClose,children}){
+ useEffect(()=>{const k=e=>e.key==='Escape'&&onClose();addEventListener('keydown',k);return()=>removeEventListener('keydown',k)},[]);
+ return h`<div class="bk" onClick=${onClose}><div class="md" role="dialog" aria-modal="true" aria-label=${title} onClick=${e=>e.stopPropagation()}><div class="row" style=${{marginBottom:12}}><h2>${title}</h2><button class="btn" aria-label="Đóng" onClick=${onClose} autoFocus><${Ic} n="x"/></button></div>${children}</div></div>`}
+
+function Qr({s}){
+ let x=[...s].reduce((a,c)=>(a*31+c.charCodeAt(0))|0,7);const r=()=>((x=(x*1103515245+12345)&0x7fffffff)/0x7fffffff);const N=21,cells=[];
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){const co=[[0,0],[0,14],[14,0]].find(([a,b])=>i>=a&&i<a+7&&j>=b&&j<b+7);let on;
+  if(co){const a=i-co[0],b=j-co[1];on=a%6===0||b%6===0||(a>1&&a<5&&b>1&&b<5)}else on=r()>.5;
+  if(on)cells.push(h`<rect key=${i*N+j} x=${j} y=${i} width="1" height="1"/>`)}
+ return h`<svg viewBox="-1 -1 23 23" role="img" aria-label=${'Mã QR minh họa của '+s} style=${{width:200,height:200,background:'#fff',borderRadius:12,display:'block',margin:'0 auto'}} fill="#0F1B33">${cells}</svg>`}
+
+/* ---------- 1. DASHBOARD ---------- */
+function Dashboard({ex,bal,role,go,paid}){
+ const tq=role==='tq',tot=ex.reduce((s,e)=>s+e.a,0);
+ const cat=CATS.map(c=>[c,ex.filter(e=>e.c===c).reduce((s,e)=>s+e.a,0)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]);
+ const mx=Math.max(...MEM.map(m=>Math.max(bal[m].paid,bal[m].owed)),1);
+ const done=MEM.filter(m=>paid[m]||Math.round(net(bal,m))===0).length;
+ const recent=[...ex].reverse().filter(e=>tq||e.p===ME||e.w.includes(ME)).slice(0,4);
+ return h`<div class="g">
+  <div class="top"><div><h1>Đà Lạt 11/2026</h1><div class="mut sm">4 thành viên · Thủ quỹ: ${TQ}</div></div><span class="chip ok"><${Ic} n="check"/>Đang hoạt động</span></div>
+  <section class="card hero" aria-label="Tổng quan tài chính">
+   ${tq?h`<div class="mut sm">Tổng chi phí dự án</div><div class="num big">${fmt(tot)}</div>
+   <div class="perf"></div>
+   <div class="g g3"><div><div class="mut sm">Tổng tạm ứng</div><div class="num">${fmt(ADV)}</div></div><div><div class="mut sm">Số dư quỹ</div><div class="num">${fmt(ADV)}</div></div><div><div class="mut sm">Khoản chi</div><div class="num">${ex.length}</div></div></div>`
+   :h`<div class="mut sm">Bạn (${ME}) đã thanh toán</div><div class="num big">${fmt(bal[ME].paid)}</div><div class="perf"></div>
+   <div class="mut sm">Bạn phải chịu</div><div class="num">${fmt(bal[ME].owed)}</div>`}
+   <div class="perf"></div>
+   <div class="row sm"><span>Tiến độ quyết toán</span><b>${done}/4 đã xong</b></div>
+   <div class="bar o" role="progressbar" aria-valuenow=${done} aria-valuemin="0" aria-valuemax="4" style=${{margin:'8px 0 12px'}}><i style=${{width:done*25+'%'}}></i></div>
+   <button class="btn p" onClick=${()=>go('settle')}><${Ic} n="scale"/>Xem quyết toán</button>
+  </section>
+  ${tq&&h`<div class="g g2">
+   <section class="card" aria-label="Đã chi và phải chịu theo thành viên"><h2>Đã chi và phải chịu</h2>
+    <div class="mut sm" style=${{margin:'2px 0 8px'}}>Đậm: đã chi · Nhạt: phải chịu</div>
+    ${MEM.map(m=>h`<div class="li" key=${m}><div class="row sm"><b>${m}</b><span class="num">${fmt(bal[m].paid)} / ${fmt(bal[m].owed)}</span></div>
+     <div class="bar" style=${{margin:'6px 0 3px'}}><i style=${{width:bal[m].paid/mx*100+'%'}}></i></div><div class="bar"><i style=${{width:bal[m].owed/mx*100+'%',opacity:.4}}></i></div></div>`)}
+   </section>
+   <section class="card" aria-label="Chi phí theo danh mục"><h2>Theo danh mục</h2>
+    ${cat.map(([c,v])=>h`<div class="li" key=${c}><div class="row sm"><span>${c}</span><span class="num">${fmt(v)} · ${Math.round(v/tot*100)}%</span></div><div class="bar" style=${{marginTop:6}}><i style=${{width:v/tot*100+'%'}}></i></div></div>`)}
+   </section></div>`}
+  <section class="card" aria-label="Khoản chi gần đây"><div class="row"><h2>Khoản chi gần đây</h2><button class="btn" onClick=${()=>go('add')}><${Ic} n="plus"/>Thêm</button></div>
+   ${recent.map(e=>h`<div class="li row" key=${e.id}><div><div><b>${e.t}</b></div><div class="mut sm">${e.c} · ${e.p} trả · ${e.w.length} người chịu</div></div><div class="num">${fmt(e.a)}</div></div>`)}
+  </section></div>`}
+
+/* ---------- 2. THÊM KHOẢN CHI ---------- */
+function Form({onSave,go}){
+ const[f,setF]=useState({d:'2026-11-29',t:'',c:CATS[1],p:TQ,a:'',w:[...MEM]});
+ const[img,setImg]=useState([]);const[ie,setIe]=useState('');const[tc,setTc]=useState({});const[sub,setSub]=useState(false);const sr=useRef();
+ const a=+f.a||0,er={};
+ if(!f.t.trim())er.t='Nhập nội dung khoản chi';
+ if(!a)er.a='Nhập số tiền lớn hơn 0';else if(a>LIM)er.a='Vượt hạn mức '+fmt(LIM)+' cho mỗi khoản chi';
+ if(!f.w.length)er.w='Chọn ít nhất một thành viên chịu chi';else if(!f.w.includes(f.p))er.w=f.p+' là người thanh toán nên phải nằm trong danh sách chịu chi';
+ const set=(k,v)=>setF(s=>({...s,[k]:v})),bl=k=>()=>setTc(s=>({...s,[k]:1})),sh=k=>(sub||tc[k])&&er[k];
+ const tog=m=>set('w',f.w.includes(m)?f.w.filter(x=>x!==m):[...f.w,m]);
+ const pick=e=>{const ok=[];let msg='';[...e.target.files].forEach(x=>{if(x.size>5*1024*1024)msg=x.name+' vượt quá 5 MB';else if(img.length+ok.length<3)ok.push({u:URL.createObjectURL(x),n:x.name});else msg='Tối đa 3 ảnh cho mỗi khoản chi'});setIe(msg);setImg([...img,...ok]);e.target.value=''};
+ const submit=e=>{e.preventDefault();setSub(true);if(Object.keys(er).length){setTimeout(()=>sr.current&&sr.current.focus(),0);return}
+  onSave({id:Date.now(),d:f.d,t:f.t.trim(),c:f.c,p:f.p,a,w:f.w})};
+ const Er=({k})=>sh(k)?h`<div class="err" id=${'e-'+k}><${Ic} n="alert"/>${er[k]}</div>`:null;
+ return h`<form onSubmit=${submit} noValidate class="g">
+  <div class="top"><h1>Thêm khoản chi</h1><span class="chip">Hạn mức ${fmt(LIM)}/khoản</span></div>
+  ${sub&&Object.keys(er).length>0&&h`<div class="sum" role="alert" tabIndex="-1" ref=${sr}><b>Cần sửa ${Object.keys(er).length} mục trước khi lưu</b><ul style=${{margin:'6px 0 0',paddingLeft:20}}>${Object.keys(er).map(k=>h`<li key=${k}><a href=${'#f-'+k} onClick=${e=>{e.preventDefault();document.getElementById('f-'+k).focus()}}>${er[k]}</a></li>`)}</ul></div>`}
+  <div class="g g2">
+   <div class="card g">
+    <div><label for="f-t">Nội dung</label><input id="f-t" type="text" value=${f.t} placeholder="Ví dụ: Ăn tối chợ đêm" aria-invalid=${!!sh('t')} aria-describedby="e-t" onInput=${e=>set('t',e.target.value)} onBlur=${bl('t')}/><${Er} k="t"/></div>
+    <div><label for="f-a">Số tiền (VND)</label><input id="f-a" type="text" inputMode="numeric" value=${a?new Intl.NumberFormat('vi-VN').format(a):''} placeholder="0" aria-invalid=${!!sh('a')} aria-describedby="e-a" onInput=${e=>set('a',e.target.value.replace(/\D/g,''))} onBlur=${bl('a')}/><${Er} k="a"/></div>
+    <div class="g g3"><div><label for="f-d">Ngày</label><input id="f-d" type="date" value=${f.d} onChange=${e=>set('d',e.target.value)}/></div>
+     <div><label for="f-c">Danh mục</label><select id="f-c" value=${f.c} onChange=${e=>set('c',e.target.value)}>${CATS.map(c=>h`<option key=${c}>${c}</option>`)}</select></div>
+     <div><label for="f-p">Người thanh toán</label><select id="f-p" value=${f.p} onChange=${e=>set('p',e.target.value)}>${MEM.map(c=>h`<option key=${c}>${c}</option>`)}</select></div></div>
+    <div><div class="lb">Chứng từ (không bắt buộc, tối đa 3 ảnh, 5 MB/ảnh)</div>
+     <div class="row" style=${{justifyContent:'flex-start',flexWrap:'wrap'}}>${img.map((x,i)=>h`<div class="th" key=${x.u}><img src=${x.u} alt=${'Chứng từ '+(i+1)}/><button type="button" aria-label=${'Xóa ảnh '+(i+1)} onClick=${()=>setImg(img.filter(y=>y!==x))}><${Ic} n="x"/></button></div>`)}
+      ${img.length<3&&h`<label class="btn" style=${{margin:0}}><${Ic} n="img"/>Thêm ảnh<input type="file" accept="image/jpeg,image/png,image/webp,image/heic" multiple hidden onChange=${pick}/></label>`}</div>
+     ${ie&&h`<div class="err" role="alert"><${Ic} n="alert"/>${ie}</div>`}</div>
+   </div>
+   <div class="card g" id="f-w" tabIndex="-1" aria-describedby="e-w">
+    <div class="row"><h2>Ai chịu khoản này?</h2><button type="button" class="btn" onClick=${()=>{set('w',f.w.length===4?[]:[...MEM]);setTc(s=>({...s,w:1}))}}>${f.w.length===4?'Bỏ chọn tất cả':'Chọn tất cả'}</button></div>
+    ${MEM.map(m=>h`<label class="chk" key=${m} style=${{marginBottom:0}}><input type="checkbox" checked=${f.w.includes(m)} onChange=${()=>tog(m)}/><span style=${{flex:1}}>${m}${m===f.p?' (người trả)':''}</span>${f.w.includes(m)&&a>0&&h`<span class="num sm">${fmt(a/f.w.length)}</span>`}</label>`)}
+    <${Er} k="w"/>
+    <div class="perf"></div>
+    <div class="row"><span class="mut">Chia đều cho ${f.w.length} người</span><span class="num">${f.w.length&&a?fmt(a/f.w.length):'—'}</span></div>
+    <div class="mut sm">Hệ thống giữ phần thập phân, chỉ làm tròn khi hiển thị quyết toán.</div>
+   </div>
+  </div>
+  <div class="stick"><button type="button" class="btn" onClick=${()=>go('dash')}>Hủy</button><button type="submit" class="btn p"><${Ic} n="check"/>Lưu khoản chi</button></div>
+ </form>`}
+
+/* ---------- 3. QUYẾT TOÁN ---------- */
+function Settle({bal,role,paid,setPaid,toast}){
+ const[qr,setQr]=useState(null);const[cf,setCf]=useState(null);const tq=role==='tq';
+ const list=MEM.filter(m=>tq||m===ME);
+ const done=MEM.filter(m=>paid[m]||Math.round(net(bal,m))===0).length;
+ return h`<div class="g">
+  <div class="top"><div><h1>Quyết toán</h1><div class="mut sm">${tq?'Toàn bộ thành viên':'Chỉ hiển thị phần của bạn'}</div></div><span class="chip">${done}/4 đã xong</span></div>
+  <div class="card row sm" style=${{alignItems:'flex-start'}}><${Ic} n="alert"/><span style=${{flex:1}}>Số liệu do hệ thống tính, không sửa trực tiếp. Công thức cấn trừ tạm ứng và tiền thừa chưa chốt nên chưa được tính vào đây.</span></div>
+  <div class="g g2">${list.map(m=>{const n=net(bal,m),r=Math.round(n),ok=paid[m]||r===0;
+   return h`<section class="card" key=${m} aria-label=${'Quyết toán của '+m}>
+   <div class="row"><div class="row"><span class="av" aria-hidden="true">${m[0]}</span><div><b>${m}</b>${m===TQ?h` <span class="chip">Thủ quỹ</span>`:''}</div></div>
+    ${ok?h`<span class="chip ok"><${Ic} n="check"/>${r===0?'Cân bằng':'Đã thanh toán'}</span>`:h`<span class="chip bad">Chưa thanh toán</span>`}</div>
+   <div class="perf"></div>
+   <div class="row sm"><span class="mut">Đã chi</span><span class="num">${fmt(bal[m].paid)}</span></div>
+   <div class="row sm"><span class="mut">Phải chịu</span><span class="num">${fmt(bal[m].owed)}</span></div>
+   <div class="row" style=${{marginTop:8}}><b>${r>=0?'Được nhận lại':'Cần chuyển cho '+TQ}</b><span class="num" style=${{fontSize:20,color:r>=0?'var(--pos)':'var(--neg)'}}>${r>=0?'+':'−'}${fmt(Math.abs(r))}</span></div>
+   ${r!==0&&h`<div class="row" style=${{marginTop:12,justifyContent:'flex-start',flexWrap:'wrap'}}>
+    <button class="btn" onClick=${()=>setQr(r<0?TQ:m)}><${Ic} n="qr"/>Xem QR nhận tiền</button>
+    ${tq&&!ok&&h`<button class="btn p" onClick=${()=>setCf(m)}><${Ic} n="check"/>Xác nhận</button><button class="btn" onClick=${()=>toast('Đã gửi nhắc thanh toán cho '+m)}><${Ic} n="bell"/>Nhắc</button>`}</div>`}
+   </section>`})}</div>
+  ${qr&&h`<${Modal} title=${'QR nhận tiền của '+qr} onClose=${()=>setQr(null)}><${Qr} s=${qr}/><p class="mut sm" style=${{textAlign:'center'}}>QR minh họa. Chuyển khoản xong, Thủ quỹ sẽ xác nhận trong ứng dụng.</p></${Modal}>`}
+  ${cf&&h`<${Modal} title="Xác nhận thanh toán" onClose=${()=>setCf(null)}><p>Xác nhận <b>${cf}</b> đã ${Math.round(net(bal,cf))<0?'chuyển':'được hoàn'} <b class="num">${fmt(Math.abs(net(bal,cf)))}</b> bên ngoài ứng dụng? Không hỗ trợ thanh toán một phần.</p>
+   <div class="row" style=${{justifyContent:'flex-end'}}><button class="btn" onClick=${()=>setCf(null)}>Hủy</button><button class="btn p" onClick=${()=>{setPaid({...paid,[cf]:1});setCf(null);toast('Đã xác nhận thanh toán của '+cf)}}>Xác nhận</button></div></${Modal}>`}
+ </div>`}
+
+/* ---------- APP ---------- */
+function AppOld(){
+ const[scr,setScr]=useState('dash');const[ex,setEx]=useState(seed);const[role,setRole]=useState('tq');const[paid,setPaid]=useState({'Lư':1});const[tm,setTm]=useState('');
+ const bal=useMemo(()=>calc(ex),[ex]);
+ const toast=m=>{setTm(m);setTimeout(()=>setTm(''),2600)};
+ const NAV=[['dash','Tổng quan','home'],['exp','Khoản chi','list'],['add','Thêm chi','plus'],['fund','Quỹ','wallet'],['settle','Quyết toán','scale']];
+ const body=scr==='dash'?h`<${Dashboard} ex=${ex} bal=${bal} role=${role} go=${setScr} paid=${paid}/>`
+  :scr==='add'?h`<${Form} go=${setScr} onSave=${e=>{setEx([...ex,e]);setScr('dash');toast('Đã lưu khoản chi “'+e.t+'”')}}/>`
+  :scr==='settle'?h`<${Settle} bal=${bal} role=${role} paid=${paid} setPaid=${setPaid} toast=${toast}/>`
+  :h`<div class="card" style=${{textAlign:'center',padding:40}}><h2>Màn hình sẽ thiết kế ở đợt tiếp theo</h2><p class="mut">Danh sách khoản chi và Quỹ chung nằm trong nhóm màn hình còn lại.</p></div>`;
+ const nb=(k,l,i,c)=>h`<button class=${c} key=${k} aria-current=${scr===k?'page':undefined} onClick=${()=>setScr(k)}>${k==='add'&&c!=='nv'?h`<span class="fab"><${Ic} n=${i}/></span>`:h`<${Ic} n=${i}/>`}<span>${l}</span></button>`;
+ return h`<div class="app">
+  <aside class="side"><div class="brand">Chia<b>Tiền</b></div>${NAV.map(([k,l,i])=>nb(k,l,i,'nv'))}</aside>
+  <div><main>
+   <div class="top" style=${{marginBottom:8}}><div role="group" aria-label="Xem với vai trò" class="seg"><button aria-pressed=${role==='tq'} onClick=${()=>setRole('tq')}>Thủ quỹ (${TQ})</button><button aria-pressed=${role==='tv'} onClick=${()=>setRole('tv')}>Thành viên (${ME})</button></div>
+    <button class="btn" aria-label="Thông báo"><${Ic} n="bell"/></button></div>
+   ${body}</main></div>
+  <nav class="bnav" aria-label="Điều hướng chính">${NAV.map(([k,l,i])=>nb(k,l,i,k==='add'?'add':''))}</nav>
+  ${tm&&h`<div class="toast" role="status">${tm}</div>`}
+ </div>`}
+Object.assign(IC,{users:'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M17 14a6 6 0 0 1 4 6',menu:'M4 7h16M4 12h16M4 17h16',user:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',file:'M7 3h8l4 4v14H7zM14 3v5h5',clock:'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',help:'M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 18h.01',msg:'M4 5h16v11H9l-5 4z',sl:'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M6 15v4',trash:'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13',lock:'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',folder:'M3 6h6l2 2h10v11H3z',back:'M15 6l-6 6 6 6',copy:'M9 9h11v11H9zM5 15V5h10',shield:'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',share:'M12 4v11M8 8l4-4 4 4M5 14v6h14v-6',undo:'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3'});
+const Pg=({t,s,r,children})=>h`<div class="g"><div class="top"><div><h1>${t}</h1>${s?h`<div class="mut sm">${s}</div>`:null}</div>${r}</div>${children}</div>`;
+const Fi=({id,l,...r})=>h`<div><label for=${id}>${l}</label><input id=${id} type="text" ...${r}/></div>`;
+const Sg=({v,set,o,l})=>h`<div class="seg" role="group" aria-label=${l}>${o.map(x=>h`<button type="button" key=${x} aria-pressed=${v===x} onClick=${()=>set(x)}>${x}</button>`)}</div>`;
+const Rw=({t,s,r,i,...x})=>h`<div class="li row" ...${x}><div class="row" style=${{justifyContent:'flex-start'}}>${i?h`<span class="av" aria-hidden="true">${i}</span>`:null}<div><b>${t}</b>${s?h`<div class="mut sm">${s}</div>`:null}</div></div>${r}</div>`;
+const Rs=h`<div class="row" style=${{justifyContent:'flex-end'}}/>`;
+const PRJ=[['Đà Lạt 11/2026','Đang hoạt động',4,12.8e6],['Phú Quốc hè 2027','Chuẩn bị',6,0],['Team building Q3','Đã kết thúc',12,31.5e6],['Sinh nhật Lan','Đang hoạt động',8,4.2e6]];
+
+/* 1. AUTH */
+function Auth({go}){const[m,setM]=useState('in');const[lg,setLg]=useState('Tiếng Việt');const T={in:'Đăng nhập',up:'Tạo tài khoản',fg:'Quên mật khẩu',otp:'Nhập mã OTP'};
+ return h`<div style=${{maxWidth:420,margin:'4vh auto 0'}} class="g"><div class="brand" style=${{padding:0}}>Chia<b>Tiền</b></div><${Sg} v=${lg} set=${setLg} o=${['Tiếng Việt','English']} l="Ngôn ngữ"/>
+ <form class="card g" onSubmit=${e=>{e.preventDefault();m==='in'||m==='otp'?go('plist'):setM('otp')}}><h1>${T[m]}</h1>
+ ${(m==='in'||m==='up')&&h`<button type="button" class="btn" onClick=${()=>go('plist')}>Tiếp tục với Google</button><button type="button" class="btn" onClick=${()=>go('plist')}>Tiếp tục với Facebook</button><div class="mut sm" style=${{textAlign:'center'}}>hoặc dùng email</div>`}
+ ${m!=='otp'&&h`<${Fi} id="em" l="Email" inputMode="email" placeholder="ban@email.com"/>`}
+ ${(m==='in'||m==='up')&&h`<${Fi} id="pw" l="Mật khẩu" type="password"/>`}
+ ${m==='up'&&h`<div class="mut sm">Tối thiểu 8 ký tự, gồm chữ hoa, chữ thường và chữ số. Mỗi tài khoản chỉ gắn một phương thức đăng nhập.</div>`}
+ ${m==='otp'&&h`<p class="mut">Mã 6 số đã gửi qua email (xác minh đăng ký, quên mật khẩu, mở khóa tài khoản).</p><${Fi} id="otp" l="Mã OTP" inputMode="numeric" maxLength="6" placeholder="000000"/><button type="button" class="btn" disabled>Gửi lại mã sau 45 giây</button>`}
+ <button class="btn p">${m==='in'?'Đăng nhập':m==='otp'?'Xác minh':m==='up'?'Đăng ký':'Gửi mã OTP'}</button>
+ ${m==='in'&&h`<button type="button" class="btn" onClick=${()=>setM('fg')}>Quên mật khẩu</button><div class="chip bad">Khóa sau 10 lần sai liên tiếp, mở khóa bằng OTP email</div>`}</form>
+ <button class="btn" onClick=${()=>setM(m==='in'?'up':'in')}>${m==='in'?'Chưa có tài khoản? Đăng ký':'Quay lại đăng nhập'}</button></div>`}
+
+/* 2. DANH SÁCH DỰ ÁN */
+function PList({go}){const[q,setQ]=useState('');const[st,setSt]=useState('Tất cả');const[so,setSo]=useState('Hoạt động gần đây');
+ const L=PRJ.filter(p=>p[0].toLowerCase().includes(q.toLowerCase())&&(st==='Tất cả'||p[1]===st)).sort((a,b)=>so==='Tên'?a[0].localeCompare(b[0]):0);
+ return h`<${Pg} t="Dự án của bạn" r=${h`<div class="row"><button class="btn" onClick=${()=>go('join')}><${Ic} n="qr"/>Tham gia</button><button class="btn p" onClick=${()=>go('create')}><${Ic} n="plus"/>Tạo dự án</button></div>`}>
+ <div class="row" style=${{flexWrap:'wrap',justifyContent:'flex-start'}}><div style=${{flex:'1 1 200px'}}><input type="text" aria-label="Tìm theo tên" placeholder="Tìm theo tên dự án" value=${q} onInput=${e=>setQ(e.target.value)}/></div><${Sg} v=${st} set=${setSt} o=${['Tất cả','Chuẩn bị','Đang hoạt động','Đã kết thúc']} l="Lọc trạng thái"/><select aria-label="Sắp xếp" style=${{width:'auto'}} value=${so} onChange=${e=>setSo(e.target.value)}>${['Hoạt động gần đây','Ngày tạo','Tên'].map(x=>h`<option key=${x}>${x}</option>`)}</select></div>
+ <div class="g g2">${L.map(p=>h`<button key=${p[0]} class="card" style=${{textAlign:'left',cursor:'pointer',font:'inherit',color:'inherit'}} onClick=${()=>go('dash')}><div class="row"><h2>${p[0]}</h2><span class=${'chip '+(p[1]==='Đang hoạt động'?'ok':'')}>${p[1]}</span></div><div class="row sm mut" style=${{marginTop:8}}><span>${p[2]} thành viên</span><span class="num">${fmt(p[3])}</span></div></button>`)}</div>
+ ${!L.length&&h`<div class="card mut" style=${{textAlign:'center'}}>Không có dự án phù hợp</div>`}</${Pg}>`}
+
+/* 3. TẠO / NHÂN BẢN */
+function Create({go,toast}){const[cur,setCur]=useState('VND');const[mode,setMode]=useState('Dự án trắng');const[cats,setCats]=useState(CATS);const[nc,setNc]=useState('');const[n,setN]=useState('');const[er,setEr]=useState(false);
+ return h`<${Pg} t="Tạo dự án" r=${h`<button class="btn" onClick=${()=>go('plist')}><${Ic} n="back"/>Hủy</button>`}>
+ <form class="card g" noValidate onSubmit=${e=>{e.preventDefault();if(!n.trim()){setEr(true);return}toast('Đã tạo dự án “'+n+'”');go('dash')}}>
+ <${Sg} v=${mode} set=${setMode} o=${['Dự án trắng','Nhân bản dự án']} l="Cách tạo"/>
+ ${mode==='Nhân bản dự án'&&h`<div><label for="src">Nhân bản từ</label><select id="src">${PRJ.map(p=>h`<option key=${p[0]}>${p[0]}</option>`)}</select><div class="mut sm">Chỉ sao chép tên, danh mục và cấu hình vai trò. Không sao chép thành viên hay dữ liệu tài chính.</div></div>`}
+ <div><label for="pn">Tên dự án</label><input id="pn" type="text" value=${n} aria-invalid=${er&&!n.trim()} onInput=${e=>setN(e.target.value)}/>${er&&!n.trim()&&h`<div class="err" role="alert"><${Ic} n="alert"/>Nhập tên dự án</div>`}</div>
+ <div class="g g3"><${Fi} id="d1" l="Bắt đầu (tùy chọn)" type="date"/><${Fi} id="d2" l="Kết thúc (tùy chọn)" type="date"/><${Fi} id="lm" l="Hạn mức mỗi khoản" inputMode="numeric" placeholder="Không giới hạn"/></div>
+ <div><div class="lb">Tiền tệ</div><${Sg} v=${cur} set=${setCur} o=${['VND','USD']} l="Tiền tệ"/></div>
+ <div><div class="lb">Danh mục</div><div class="row" style=${{flexWrap:'wrap',justifyContent:'flex-start'}}>${cats.map(c=>h`<span class="chip" key=${c}>${c}</span>`)}</div><div class="row" style=${{marginTop:8}}><input type="text" aria-label="Danh mục riêng" placeholder="Thêm danh mục riêng" value=${nc} onInput=${e=>setNc(e.target.value)}/><button type="button" class="btn" onClick=${()=>{nc.trim()&&setCats([...cats,nc.trim()]);setNc('')}}>Thêm</button></div></div>
+ <div class="chip">Bạn sẽ là Chủ dự án và Thủ quỹ</div><button class="btn p">Tạo dự án</button></form></${Pg}>`}
+
+/* 4. THAM GIA QUA QR */
+function Join({go,toast}){const[st,setSt]=useState('Mới');
+ return h`<${Pg} t="Tham gia dự án" s="Bạn vừa quét mã QR mời" r=${h`<button class="btn" onClick=${()=>go('plist')}><${Ic} n="back"/>Thoát</button>`}>
+ <div class="mut sm">Xem thử các trạng thái:</div><${Sg} v=${st} set=${setSt} o=${['Mới','Đã gửi','QR hết hiệu lực','Dự án đã kết thúc']} l="Trạng thái demo"/>
+ <div class="card g" style=${{maxWidth:480}}>${st==='QR hết hiệu lực'?h`<div class="chip bad">Mã QR đã bị thu hồi hoặc không hợp lệ</div><p>Hãy nhờ Chủ dự án gửi mã mới.</p>`:h`<h2>Đà Lạt 11/2026</h2><div class="mut sm">Chủ dự án: Sơn · 4 thành viên</div>
+ ${st==='Mới'&&h`<button class="btn p" onClick=${()=>{setSt('Đã gửi');toast('Đã gửi yêu cầu tham gia')}}>Gửi yêu cầu tham gia</button>`}
+ ${st==='Đã gửi'&&h`<div class="chip">Đang chờ Chủ dự án hoặc Quản trị viên duyệt</div><div class="mut sm">Yêu cầu trùng sẽ tự động bị từ chối và có thông báo.</div>`}
+ ${st==='Dự án đã kết thúc'&&h`<div class="chip bad">Dự án đã kết thúc, không nhận thêm thành viên</div>`}`}</div></${Pg}>`}
+
+/* 6+8. KHOẢN CHI + CHI TIẾT */
+function ExpList({ex,setEx,role,go,toast}){const[q,setQ]=useState('');const[c,setC]=useState('Tất cả');const[pp,setPp]=useState('Tất cả');const[sel,setSel]=useState(null);const[del,setDel]=useState(false);
+ const L=[...ex].reverse().filter(e=>(role==='tq'||e.p===ME||e.w.includes(ME))&&(e.t+e.p).toLowerCase().includes(q.toLowerCase())&&(c==='Tất cả'||e.c===c)&&(pp==='Tất cả'||e.p===pp));const x=ex.find(e=>e.id===sel);
+ if(x){const can=role==='tq'||x.p===ME,lock=x.id===1;
+  return h`<${Pg} t=${x.t} s=${x.c+' · '+x.d} r=${h`<button class="btn" onClick=${()=>setSel(null)}><${Ic} n="back"/>Danh sách</button>`}>
+  <div class="card g"><div class="row"><span class="mut">Số tiền</span><span class="num" style=${{fontSize:22}}>${fmt(x.a)}</span></div><div class="row sm"><span class="mut">Người thanh toán</span><b>${x.p}</b></div><div class="row sm"><span class="mut">Tạo bởi</span><span>${x.p} · ${x.d}</span></div>
+  ${lock&&h`<div class="chip bad"><${Ic} n="lock"/>Đã dùng trong quyết toán, không sửa/xóa theo luồng thường</div>`}
+  <div class="perf"></div><h2>Người chịu (${x.w.length})</h2>${x.w.map(m=>h`<div class="row sm li" key=${m}><span>${m}</span><span class="num">${fmt(x.a/x.w.length)}</span></div>`)}
+  <div class="perf"></div><div class="lb">Chứng từ</div><div class="row" style=${{justifyContent:'flex-start'}}>${[1,2].map(i=>h`<div class="th" key=${i} style=${{display:'grid',placeItems:'center',background:'var(--soft)'}}><${Ic} n="img"/></div>`)}</div>
+  <div class="row" style=${{flexWrap:'wrap',justifyContent:'flex-start'}}><button class="btn" disabled=${!can||lock} onClick=${()=>go('add')}>Sửa</button><button class="btn" onClick=${()=>go('add')}><${Ic} n="copy"/>Sao chép</button><button class="btn" disabled=${!can||lock} onClick=${()=>setDel(true)}><${Ic} n="trash"/>Xóa</button>${lock&&role==='tq'&&h`<button class="btn" onClick=${()=>toast('Đã mở khóa, hệ thống tính lại quyết toán')}>Mở khóa (Chủ DA)</button>`}</div></div>
+  ${del&&h`<${Modal} title="Xóa khoản chi?" onClose=${()=>setDel(false)}><p>Dữ liệu cũ sẽ bị thay thế, không lưu lịch sử.</p><div class="row" style=${{justifyContent:'flex-end'}}><button class="btn" onClick=${()=>setDel(false)}>Hủy</button><button class="btn p" onClick=${()=>{setEx(ex.filter(y=>y.id!==x.id));setDel(false);setSel(null);toast('Đã xóa khoản chi')}}>Xóa</button></div></${Modal}>`}</${Pg}>`}
+ return h`<${Pg} t="Khoản chi" s=${L.length+' khoản · mới nhất trước'} r=${h`<button class="btn p" onClick=${()=>go('add')}><${Ic} n="plus"/>Thêm</button>`}>
+ <div class="row" style=${{flexWrap:'wrap',justifyContent:'flex-start'}}><div style=${{flex:'1 1 180px'}}><input type="text" aria-label="Tìm kiếm" placeholder="Tìm nội dung hoặc người trả" value=${q} onInput=${e=>setQ(e.target.value)}/></div><select aria-label="Danh mục" style=${{width:'auto'}} value=${c} onChange=${e=>setC(e.target.value)}>${['Tất cả',...CATS].map(y=>h`<option key=${y}>${y}</option>`)}</select><select aria-label="Người thanh toán" style=${{width:'auto'}} value=${pp} onChange=${e=>setPp(e.target.value)}>${['Tất cả',...MEM].map(y=>h`<option key=${y}>${y}</option>`)}</select></div>
+ <div class="card">${L.map(e=>h`<button key=${e.id} class="li row" style=${{width:'100%',background:'none',border:0,borderTop:'1px solid var(--bd)',textAlign:'left',cursor:'pointer',font:'inherit',color:'inherit',minHeight:56}} onClick=${()=>setSel(e.id)}><div><b>${e.t}</b><div class="mut sm">${e.c} · ${e.p} trả · ${e.w.length} người</div></div><span class="num">${fmt(e.a)}</span></button>`)}${!L.length&&h`<div class="mut" style=${{textAlign:'center'}}>Chưa có khoản chi phù hợp</div>`}</div></${Pg}>`}
+
+/* 9. QUỸ */
+function Fund({role,toast}){const[tx,setTx]=useState([{id:1,k:'Tạm ứng',w:'Sanh',a:2e6,n:'Quỹ chuyến đi',d:'18/11'},{id:2,k:'Nộp tiền',w:'Lư',a:1e6,n:'Nộp quỹ đợt 1',d:'19/11'},{id:3,k:'Tạm ứng',w:'Phượng',a:1e6,n:'Ứng thêm tiền ăn',d:'20/11'}]);
+ const[f,setF]=useState('Tất cả');const[q,setQ]=useState('');const[m,setM]=useState(false);const[nf,setNf]=useState({k:'Tạm ứng',w:'Sanh',a:'',n:''});const[er,setEr]=useState(false);const tq=role==='tq';
+ const L=tx.filter(t=>(tq||t.w===ME)&&(f==='Tất cả'||t.k===f)&&t.n.toLowerCase().includes(q.toLowerCase()));const sg=t=>t.k==='Hoàn tiền'?-t.a:t.a;let run=0;const pts=tx.map(t=>(run+=sg(t)));const mx=Math.max(...pts,1);
+ return h`<${Pg} t="Quỹ chung và tạm ứng" s="Tạm ứng không phải chi phí" r=${tq&&h`<button class="btn p" onClick=${()=>setM(true)}><${Ic} n="plus"/>Ghi nhận</button>`}>
+ ${tq&&h`<div class="card"><div class="mut sm">Số dư quỹ (Thủ quỹ ${TQ} đang giữ)</div><div class="num" style=${{fontSize:32}}>${fmt(run)}</div><svg viewBox="0 0 300 64" role="img" aria-label="Biểu đồ biến động số dư" style=${{width:'100%',height:64,marginTop:8}}><polyline fill="none" stroke="var(--pri)" stroke-width="2.5" points=${pts.map((p,i)=>(i*300/Math.max(pts.length-1,1))+','+(60-p/mx*52)).join(' ')}/></svg><span class="chip ok"><${Ic} n="check"/>Không có sai lệch số dư</span></div>`}
+ <div class="row" style=${{flexWrap:'wrap',justifyContent:'flex-start'}}><div style=${{flex:'1 1 180px'}}><input type="text" aria-label="Tìm ghi chú" placeholder="Tìm theo ghi chú" value=${q} onInput=${e=>setQ(e.target.value)}/></div><${Sg} v=${f} set=${setF} o=${['Tất cả','Tạm ứng','Nộp tiền','Hoàn tiền']} l="Loại giao dịch"/></div>
+ <div class="card">${L.map(t=>h`<${Rw} key=${t.id} i=${t.w[0]} t=${t.k+' · '+t.w} s=${t.n+' · '+t.d} r=${h`<span class="num" style=${{color:t.k==='Hoàn tiền'?'var(--neg)':'var(--pos)'}}>${t.k==='Hoàn tiền'?'−':'+'}${fmt(t.a)}</span>`}/>`)}${!L.length&&h`<div class="mut">Chưa có giao dịch</div>`}</div>
+ ${m&&h`<${Modal} title="Ghi nhận giao dịch" onClose=${()=>setM(false)}><form class="g" noValidate onSubmit=${e=>{e.preventDefault();if(!nf.n.trim()||!+nf.a){setEr(true);return}setTx([...tx,{id:Date.now(),k:nf.k,w:nf.w,a:+nf.a,n:nf.n,d:'29/11'}]);setM(false);toast('Đã ghi nhận giao dịch')}}>
+  <select aria-label="Loại" value=${nf.k} onChange=${e=>setNf({...nf,k:e.target.value})}>${['Tạm ứng','Nộp tiền','Hoàn tiền'].map(y=>h`<option key=${y}>${y}</option>`)}</select><select aria-label="Thành viên" value=${nf.w} onChange=${e=>setNf({...nf,w:e.target.value})}>${MEM.map(y=>h`<option key=${y}>${y}</option>`)}</select>
+  <${Fi} id="ta" l="Số tiền" inputMode="numeric" value=${nf.a} onInput=${e=>setNf({...nf,a:e.target.value.replace(/\D/g,'')})}/><${Fi} id="tn" l="Ghi chú (bắt buộc)" value=${nf.n} onInput=${e=>setNf({...nf,n:e.target.value})}/>
+  ${er&&h`<div class="err" role="alert"><${Ic} n="alert"/>Nhập số tiền và ghi chú</div>`}<button class="btn p">Lưu giao dịch</button></form></${Modal}>`}</${Pg}>`}
+
+/* 11. TÀI CHÍNH CỦA TÔI */
+function My({ex,bal}){const mine=ex.filter(e=>e.w.includes(ME));const cat=CATS.map(c=>[c,mine.filter(e=>e.c===c).reduce((s,e)=>s+e.a/e.w.length,0)]).filter(y=>y[1]>0);const day={};mine.forEach(e=>day[e.d]=(day[e.d]||0)+e.a/e.w.length);const b=bal[ME],mx=Math.max(b.paid,b.owed,1);
+ return h`<${Pg} t="Tài chính của tôi" s=${ME}>
+ <div class="g g3"><div class="card"><div class="mut sm">Đã thanh toán</div><div class="num" style=${{fontSize:22}}>${fmt(b.paid)}</div></div><div class="card"><div class="mut sm">Phải chịu</div><div class="num" style=${{fontSize:22}}>${fmt(b.owed)}</div></div></div>
+ <div class="card"><h2>So sánh</h2><div class="row sm li"><span>Đã trả</span><b class="num">${fmt(b.paid)}</b></div><div class="bar"><i style=${{width:b.paid/mx*100+'%'}}></i></div><div class="row sm li"><span>Phải chịu</span><b class="num">${fmt(b.owed)}</b></div><div class="bar"><i style=${{width:b.owed/mx*100+'%',opacity:.45}}></i></div></div>
+ <div class="g g2"><div class="card"><h2>Theo danh mục</h2>${cat.map(([c,v])=>h`<div class="row sm li" key=${c}><span>${c}</span><span class="num">${fmt(v)}</span></div>`)}</div><div class="card"><h2>Theo thời gian</h2>${Object.entries(day).map(([d,v])=>h`<div class="li" key=${d}><div class="row sm"><span>${d}</span><span class="num">${fmt(v)}</span></div><div class="bar" style=${{marginTop:4}}><i style=${{width:v/b.owed*100+'%'}}></i></div></div>`)}</div></div></${Pg}>`}
+
+/* 12. THÀNH VIÊN */
+function Mem({role,bal,paid,toast}){const tq=role==='tq';const[tab,setTab]=useState('Thành viên');const[rq,setRq]=useState(['Minh Anh','Hoàng']);const[qr,setQr]=useState(null);const[inv,setInv]=useState(false);const[R,setR]=useState({Sơn:'Chủ dự án',Sanh:'Quản trị viên',Lư:'Thành viên',Phượng:'Thành viên'});
+ return h`<${Pg} t="Thành viên" s=${MEM.length+' người'} r=${tq&&h`<button class="btn p" onClick=${()=>setInv(true)}><${Ic} n="qr"/>Mời bằng QR</button>`}>
+ ${tq&&h`<${Sg} v=${tab} set=${setTab} o=${['Thành viên','Yêu cầu ('+rq.length+')']} l="Nhóm"/>`}
+ <div class="card">${tab==='Thành viên'||!tq?MEM.map(m=>{const free=m!==TQ&&(paid[m]||Math.round(net(bal,m))===0);return h`<div key=${m} class="li"><${Rw} i=${m[0]} t=${m} s=${R[m]+(m===TQ?' · Thủ quỹ':'')} r=${h`<div class="row"><button class="btn" aria-label=${'Xem QR của '+m} onClick=${()=>setQr(m)}><${Ic} n="qr"/></button>${tq&&m!==TQ&&h`<select aria-label=${'Vai trò của '+m} style=${{width:'auto'}} value=${R[m]} onChange=${e=>setR({...R,[m]:e.target.value})}>${['Quản trị viên','Thành viên'].map(y=>h`<option key=${y}>${y}</option>`)}</select><button class="btn" disabled=${!free} aria-label=${'Xóa '+m} onClick=${()=>toast('Đã xóa '+m)}><${Ic} n="trash"/></button>`}</div>`}/>${tq&&m!==TQ&&!free&&h`<div class="mut sm">Chưa thể xóa: còn nghĩa vụ tài chính chưa quyết toán</div>`}</div>`}):rq.map(n=>h`<${Rw} key=${n} i=${n[0]} t=${n} s="Yêu cầu tham gia · hôm nay" r=${h`<div class="row"><button class="btn" onClick=${()=>{setRq(rq.filter(y=>y!==n));toast('Đã từ chối '+n)}}>Từ chối</button><button class="btn p" onClick=${()=>{setRq(rq.filter(y=>y!==n));toast('Đã duyệt '+n)}}>Duyệt</button></div>`}/>`)}${tab!=='Thành viên'&&tq&&!rq.length&&h`<div class="mut">Không có yêu cầu nào</div>`}</div>
+ ${tq&&h`<button class="btn" onClick=${()=>toast('Chuyển quyền sở hữu cần bàn giao Thủ quỹ trước')}>Chuyển quyền sở hữu</button>`}
+ ${qr&&h`<${Modal} title=${'QR nhận tiền của '+qr} onClose=${()=>setQr(null)}>${qr==='Lư'?h`<p class="mut" style=${{textAlign:'center'}}>Lư chưa thiết lập QR.</p>`:h`<${Qr} s=${qr}/>`}</${Modal}>`}
+ ${inv&&h`<${Modal} title="QR mời tham gia" onClose=${()=>setInv(false)}><${Qr} s="invite-dalat"/><div class="row" style=${{justifyContent:'center',flexWrap:'wrap',marginTop:12}}><button class="btn" onClick=${()=>toast('Đã thu hồi mã QR')}>Thu hồi</button><button class="btn" onClick=${()=>toast('Đã tạo mã mới')}>Tạo mã mới</button></div></${Modal}>`}</${Pg}>`}
+
+/* 13. BÁO CÁO */
+function Rep({ex,bal,toast}){const[lk,setLk]=useState(false);const[ro,setRo]=useState(false);const tot=ex.reduce((s,e)=>s+e.a,0);
+ return h`<${Pg} t="Báo cáo" s="Chỉ xem trên webapp, không xuất file">
+ ${ro&&h`<div class="chip"><${Ic} n="eye"/>Chế độ chỉ đọc qua link, bạn đã đăng nhập và là thành viên</div>`}
+ <div class="card g"><div class="row"><h2>Link báo cáo chỉ đọc</h2>${lk?h`<button class="btn" onClick=${()=>{setLk(false);toast('Đã thu hồi link')}}>Thu hồi</button>`:h`<button class="btn p" onClick=${()=>setLk(true)}><${Ic} n="share"/>Tạo link</button>`}</div>${lk&&h`<div class="row"><input type="text" readOnly aria-label="Link" value="https://chiatien.app/r/dalat-8f3k"/><button class="btn" onClick=${()=>toast('Đã sao chép link')}>Sao chép</button></div>`}<label class="chk"><input type="checkbox" checked=${ro} onChange=${e=>setRo(e.target.checked)}/>Xem như người mở link</label></div>
+ <div class="card"><div class="mut sm">Tổng chi phí</div><div class="num" style=${{fontSize:28}}>${fmt(tot)}</div></div>
+ <div class="card" style=${{overflowX:'auto'}}><table><thead><tr><th>Thành viên</th><th>Đã chi</th><th>Phải chịu</th><th>Chênh lệch</th></tr></thead><tbody>${MEM.map(m=>h`<tr key=${m}><td>${m}</td><td class="num">${fmt(bal[m].paid)}</td><td class="num">${fmt(bal[m].owed)}</td><td class="num">${fmt(net(bal,m))}</td></tr>`)}</tbody></table></div></${Pg}>`}
+
+/* 14. ACTIVITY LOG */
+function Log({ex}){const[f,setF]=useState('Tất cả');const E=[...ex].reverse().map(e=>({k:'Khoản chi',w:e.p,a:'Tạo khoản chi',o:e.t,t:e.d})).concat([{k:'Giao dịch quỹ',w:'Sơn',a:'Ghi nhận tạm ứng',o:'Phượng · 1.000.000 ₫',t:'2026-11-20'},{k:'Quyết toán',w:'Sơn',a:'Xác nhận thanh toán',o:'Lư',t:'2026-11-28'},{k:'Phân quyền',w:'Sơn',a:'Đổi vai trò',o:'Sanh thành Quản trị viên',t:'2026-11-17'},{k:'Thành viên',w:'Sơn',a:'Duyệt yêu cầu tham gia',o:'Lư',t:'2026-11-17'}]).filter(e=>f==='Tất cả'||e.k===f);
+ return h`<${Pg} t="Activity Log" s="Lưu 3 tháng, không ghi lượt xem hay tìm kiếm"><${Sg} v=${f} set=${setF} o=${['Tất cả','Khoản chi','Giao dịch quỹ','Thành viên','Phân quyền','Quyết toán']} l="Loại"/><div class="card">${E.map((e,i)=>h`<${Rw} key=${i} i=${e.w[0]} t=${e.w+' · '+e.a} s=${e.o+' · '+e.t} r=${h`<span class="chip">${e.k}</span>`}/>`)}</div></${Pg}>`}
+
+/* 15. CÀI ĐẶT DỰ ÁN */
+function Cfg({toast}){const[tab,setTab]=useState('Thông tin');const[stt,setStt]=useState('Đang hoạt động');const[bk,setBk]=useState(['27/11 20:10','25/11 09:00']);const[rs,setRs]=useState(0);const[dl,setDl]=useState(0);const[ok,setOk]=useState(false);const[nm,setNm]=useState('');const[pend,setPend]=useState(false);const[ed,setEd]=useState(false);
+ const Act=({a,b,onA,onB,dis})=>h`<div class="row" style=${{justifyContent:'flex-end'}}><button class="btn" onClick=${onA}>${a}</button><button class="btn p" disabled=${dis} onClick=${onB}>${b}</button></div>`;
+ return h`<${Pg} t="Cài đặt dự án" s="Chỉ Chủ dự án" r=${h`<span class=${'chip '+(stt==='Đã kết thúc'?'bad':'ok')}>${stt}</span>`}><${Sg} v=${tab} set=${setTab} o=${['Thông tin','Trạng thái','Sao lưu','Xóa dự án']} l="Nhóm cài đặt"/>
+ <div class="card g">
+ ${tab==='Thông tin'&&h`<${Fi} id="n" l="Tên dự án" defaultValue="Đà Lạt 11/2026"/><${Fi} id="l" l="Hạn mức mỗi khoản chi (VND)" defaultValue="10.000.000"/><div class="mut sm">Thay đổi hạn mức chỉ áp dụng cho khoản chi mới.</div><div class="row" style=${{flexWrap:'wrap',justifyContent:'flex-start'}}>${CATS.map(c=>h`<span class="chip" key=${c}>${c}</span>`)}</div><div class="row" style=${{justifyContent:'flex-start'}}><button class="btn p" onClick=${()=>toast('Đã lưu cài đặt')}>Lưu</button><button class="btn" onClick=${()=>toast('Đã nhân bản: chỉ tên, danh mục và vai trò')}><${Ic} n="copy"/>Nhân bản dự án</button></div>`}
+ ${tab==='Trạng thái'&&h`<p>Trạng thái hiện tại: <b>${stt}</b>. Khi kết thúc, mọi giao dịch tài chính bị khóa nhưng vẫn xem được báo cáo.</p>${stt==='Đã kết thúc'?h`<button class="btn p" onClick=${()=>{setStt('Đang hoạt động');toast('Đã mở lại dự án')}}>Mở lại dự án</button>`:h`<button class="btn p" onClick=${()=>setEd(true)}>Kết thúc dự án</button>`}`}
+ ${tab==='Sao lưu'&&h`<div class="mut sm">Chỉ sao lưu dữ liệu tài chính. Thủ công, tối đa 5 bản.</div>${bk.map(b=>h`<${Rw} key=${b} t=${'Bản sao lưu '+b} r=${h`<button class="btn" onClick=${()=>setRs(1)}><${Ic} n="undo"/>Khôi phục</button>`}/>`)}<button class="btn p" onClick=${()=>{setBk([new Date().toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'}),...bk].slice(0,5));toast('Đã tạo bản sao lưu')}}>Tạo bản sao lưu${bk.length>=5?' (xóa bản cũ nhất)':''}</button>`}
+ ${tab==='Xóa dự án'&&(pend?h`<div class="chip bad">Chờ xóa, còn 7 ngày để khôi phục</div><button class="btn p" onClick=${()=>{setPend(false);toast('Đã khôi phục dự án')}}>Khôi phục dự án</button>`:h`<p>Dự án sẽ ở trạng thái chờ xóa 7 ngày rồi bị xóa vĩnh viễn.</p><button class="btn" style=${{color:'var(--neg)'}} onClick=${()=>setDl(1)}><${Ic} n="trash"/>Yêu cầu xóa dự án</button>`)}</div>
+ ${ed&&h`<${Modal} title="Kết thúc dự án?" onClose=${()=>setEd(false)}><p>Sẽ khóa thêm/sửa/xóa khoản chi và giao dịch tài chính, không cho thêm thành viên. Vẫn xem được báo cáo.</p><${Act} a="Hủy" b="Kết thúc" onA=${()=>setEd(false)} onB=${()=>{setStt('Đã kết thúc');setEd(false)}}/></${Modal}>`}
+ ${rs>0&&h`<${Modal} title=${rs===1?'Khôi phục bản sao lưu':'Xác nhận lần 2'} onClose=${()=>setRs(0)}><p>${rs===1?'Sẽ ghi đè toàn bộ khoản chi, tạm ứng, nộp tiền, hoàn tiền và quyết toán hiện tại. Không ảnh hưởng thành viên, chứng từ, Activity Log, cấu hình.':'Thao tác không thể hoàn tác. Bạn chắc chắn ghi đè?'}</p><${Act} a="Hủy" b=${rs===1?'Tiếp tục':'Ghi đè dữ liệu'} onA=${()=>setRs(0)} onB=${()=>{if(rs===1)setRs(2);else{setRs(0);toast('Đã khôi phục')}}}/></${Modal}>`}
+ ${dl>0&&h`<${Modal} title=${dl===1?'Xóa dự án (1/2)':'Xóa dự án (2/2)'} onClose=${()=>{setDl(0);setOk(false);setNm('')}}>${dl===1?h`<label class="chk"><input type="checkbox" checked=${ok} onChange=${e=>setOk(e.target.checked)}/>Tôi hiểu dữ liệu sẽ bị xóa vĩnh viễn</label>`:h`<${Fi} id="dn" l="Nhập tên dự án để xác nhận" value=${nm} onInput=${e=>setNm(e.target.value)}/>`}<${Act} a="Hủy" b=${dl===1?'Tiếp tục':'Xác nhận xóa'} dis=${dl===1?!ok:nm!=='Đà Lạt 11/2026'} onA=${()=>{setDl(0);setOk(false);setNm('')}} onB=${()=>{if(dl===1)setDl(2);else{setDl(0);setPend(true);toast('Dự án chờ xóa 7 ngày')}}}/></${Modal}>`}</${Pg}>`}
+
+/* 16. BÀN GIAO THỦ QUỸ */
+function Hand({toast}){const[s,setS]=useState(0);const[nt,setNt]=useState('Sanh');const[ck,setCk]=useState(false);const S=['Chọn Thủ quỹ mới','Đối chiếu số dư','Thủ quỹ cũ xác nhận','Thủ quỹ mới tiếp nhận'];
+ return h`<${Pg} t="Bàn giao Thủ quỹ" s="Tại một thời điểm chỉ có một Thủ quỹ chính"><div class="row" role="progressbar" aria-valuenow=${s+1} aria-valuemin="1" aria-valuemax="4">${S.map((x,i)=>h`<div key=${x} class=${'stp'+(i<=s?' on':'')}></div>`)}</div>
+ <div class="card g"><h2>Bước ${Math.min(s+1,4)}/4: ${S[Math.min(s,3)]}</h2>
+ ${s===0&&h`<select aria-label="Thủ quỹ mới" value=${nt} onChange=${e=>setNt(e.target.value)}>${MEM.filter(m=>m!==TQ).map(m=>h`<option key=${m}>${m}</option>`)}</select>`}
+ ${s===1&&h`<div class="row"><span>Số dư hệ thống</span><b class="num">${fmt(ADV)}</b></div><label class="chk"><input type="checkbox" checked=${ck} onChange=${e=>setCk(e.target.checked)}/>Tôi đã đối chiếu tiền thực tế với số dư</label>`}
+ ${s===2&&h`<p>${TQ} xác nhận bàn giao quỹ cho ${nt}.</p>`}${s===3&&h`<p>${nt} xác nhận đã nhận bàn giao.</p>`}${s>3&&h`<div class="chip ok"><${Ic} n="check"/>${nt} là Thủ quỹ mới</div>`}
+ ${s<4&&h`<div class="row" style=${{justifyContent:'flex-end'}}>${s>0&&h`<button class="btn" onClick=${()=>setS(s-1)}>Quay lại</button>`}<button class="btn p" disabled=${s===1&&!ck} onClick=${()=>{setS(s+1);if(s===3)toast('Bàn giao hoàn tất')}}>${s===3?'Xác nhận tiếp nhận':'Tiếp tục'}</button></div>`}</div></${Pg}>`}
+
+/* 17. THÔNG BÁO */
+function Notif({go}){const N=[['bell','Có khoản chi mới: Vé vườn hoa thành phố','2 giờ trước','exp'],['users','Yêu cầu tham gia từ Minh Anh','Hôm qua','mem'],['check','Yêu cầu tham gia của bạn đã được duyệt','3 ngày trước','dash'],['scale','Quyết toán của bạn có thay đổi','4 ngày trước','settle'],['wallet','Thủ quỹ xác nhận đã nhận tiền của bạn','5 ngày trước','fund'],['clock','Nhắc quyết toán: còn 2 thành viên chưa thanh toán','1 tuần trước','settle']];
+ return h`<${Pg} t="Thông báo" s="Tự xóa sau 30 ngày"><div class="card">${N.map(([i,t,w,to])=>h`<button key=${t} class="li row" style=${{width:'100%',background:'none',border:0,borderTop:'1px solid var(--bd)',textAlign:'left',cursor:'pointer',font:'inherit',color:'inherit',minHeight:56}} onClick=${()=>go(to)}><div class="row"><span class="av"><${Ic} n=${i}/></span><div><div>${t}</div><div class="mut sm">${w}</div></div></div></button>`)}</div></${Pg}>`}
+
+/* 18. HỒ SƠ */
+function Prof({go,toast}){const[qr,setQr]=useState(null);const[big,setBig]=useState(false);const[th,setTh]=useState('Theo thiết bị');const[lg,setLg]=useState('Tiếng Việt');const[dl,setDl]=useState(false);const[er,setEr]=useState('');
+ useEffect(()=>{const r=document.documentElement;if(th==='Sáng')r.dataset.theme='light';else if(th==='Tối')r.dataset.theme='dark';else delete r.dataset.theme},[th]);
+ const up=e=>{const f=e.target.files[0];if(!f)return;if(!/image\/(jpeg|png|webp)/.test(f.type)){setEr('Chỉ hỗ trợ JPG, PNG hoặc WEBP');return}if(f.size>5242880){setEr('Ảnh vượt quá 5 MB');return}setEr('');setQr(URL.createObjectURL(f));e.target.value=''};
+ return h`<${Pg} t="Hồ sơ và cài đặt"><div class="card row" style=${{justifyContent:'flex-start'}}><span class="av" aria-hidden="true">P</span><div><b>${ME}</b><div class="mut sm">phuong@email.com · đăng nhập bằng Google (không đổi được email)</div></div></div>
+ <div class="card g"><h2>QR thanh toán cá nhân</h2>${qr?h`<img src=${qr} alt="QR của bạn" style=${{width:160,borderRadius:12,border:'1px solid var(--bd)'}}/>`:h`<div class="mut">Chưa có QR. Ảnh này chỉ hiển thị cho thành viên các dự án của bạn.</div>`}${er&&h`<div class="err" role="alert"><${Ic} n="alert"/>${er}</div>`}
+ <div class="row" style=${{flexWrap:'wrap',justifyContent:'flex-start'}}><label class="btn" style=${{margin:0}}><${Ic} n="img"/>${qr?'Thay thế':'Tải lên'}<input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange=${up}/></label>${qr&&h`<button class="btn" onClick=${()=>setBig(true)}>Phóng to</button><button class="btn" onClick=${()=>navigator.share?navigator.share({title:'QR nhận tiền'}).catch(()=>{}):toast('Thiết bị chưa hỗ trợ chia sẻ')}><${Ic} n="share"/>Chia sẻ</button><button class="btn" onClick=${()=>setQr(null)}><${Ic} n="trash"/>Xóa</button>`}</div><div class="mut sm">JPG, PNG, WEBP, tối đa 5 MB. Chỉ tải QR của chính bạn và kiểm tra kỹ thông tin nhận tiền.</div></div>
+ <div class="card g"><div class="lb">Ngôn ngữ</div><${Sg} v=${lg} set=${setLg} o=${['Tiếng Việt','English']} l="Ngôn ngữ"/><div class="lb">Giao diện</div><${Sg} v=${th} set=${setTh} o=${['Theo thiết bị','Sáng','Tối']} l="Giao diện"/></div>
+ <div class="card g"><button class="btn" onClick=${()=>go('auth')}>Đăng xuất</button><button class="btn" onClick=${()=>{toast('Đã đăng xuất mọi thiết bị');go('auth')}}>Đăng xuất khỏi tất cả thiết bị</button><button class="btn" style=${{color:'var(--neg)'}} onClick=${()=>setDl(true)}>Xóa tài khoản</button></div>
+ ${big&&h`<${Modal} title="QR của tôi" onClose=${()=>setBig(false)}><img src=${qr} alt="QR" style=${{width:'100%',borderRadius:12}}/></${Modal}>`}
+ ${dl&&h`<${Modal} title="Xóa tài khoản" onClose=${()=>setDl(false)}><p>Chỉ xóa được khi đủ điều kiện:</p>${['Đã rời tất cả dự án','Đã hoàn tất nghĩa vụ tài chính','Không còn là Chủ dự án/Thủ quỹ chưa bàn giao'].map((t,i)=>h`<div class="row sm li" key=${t}><span>${t}</span><span class=${'chip '+(i===2?'ok':'bad')}>${i===2?'Đạt':'Chưa'}</span></div>`)}<p class="mut sm">Dữ liệu cá nhân được ẩn danh hóa, giao dịch tài chính giữ theo thời hạn lưu trữ.</p><button class="btn p" disabled>Xóa tài khoản</button></${Modal}>`}</${Pg}>`}
+
+/* 19. HELP */
+function Help(){const C=[['Tạo dự án','Chọn Tạo dự án, nhập tên, danh mục, hạn mức. Bạn mặc định là Chủ dự án và Thủ quỹ.'],['Mời thành viên','Mở Thành viên, chọn Mời bằng QR. Người quét đăng nhập rồi gửi yêu cầu, bạn duyệt.'],['Nhập khoản chi','Chọn Thêm chi, nhập nội dung, số tiền, người trả và người chịu. Chi phí được chia đều.'],['Quản lý quỹ và tạm ứng','Thủ quỹ ghi nhận tạm ứng, nộp tiền, hoàn tiền kèm ghi chú bắt buộc.'],['Theo dõi tài chính','Dashboard và Tài chính của tôi cho biết đã chi, phải chịu và tiến độ.'],['Quyết toán','Chuyển tiền bên ngoài ứng dụng, sau đó Thủ quỹ xác nhận trạng thái Đã thanh toán.'],['Kết thúc dự án','Chủ dự án kết thúc để khóa dữ liệu tài chính. Có thể mở lại khi cần.']];const[i,setI]=useState(0);
+ return h`<${Pg} t="Help Center" s="Hướng dẫn theo trình tự sử dụng"><div class="g g2"><div class="card">${C.map((c,k)=>h`<button key=${c[0]} class="li row" aria-current=${i===k} style=${{width:'100%',background:i===k?'var(--soft)':'none',border:0,textAlign:'left',cursor:'pointer',font:'inherit',color:'inherit',minHeight:48,borderRadius:8}} onClick=${()=>setI(k)}><span>${k+1}. ${c[0]}</span></button>`)}</div>
+ <div class="card g"><h2>${C[i][0]}</h2><p>${C[i][1]}</p><div class="th" style=${{width:'100%',height:120,display:'grid',placeItems:'center',background:'var(--soft)'}}><${Ic} n="img"/></div><div class="row"><button class="btn" disabled=${i===0} onClick=${()=>setI(i-1)}>Trước</button><button class="btn" disabled=${i===6} onClick=${()=>setI(i+1)}>Sau</button></div></div></div></${Pg}>`}
+
+/* 20. FEEDBACK */
+function Fb({toast}){const[k,setK]=useState('Góp ý');const[t,setT]=useState('');const[n,setN]=useState([]);const[code,setCode]=useState('');const[er,setEr]=useState('');
+ const pick=e=>{const f=[...e.target.files].filter(x=>x.size<=5242880);if(f.length<e.target.files.length)setEr('Ảnh vượt quá 5 MB bị bỏ qua');else setEr('');setN([...n,...f.map(x=>x.name)].slice(0,3));e.target.value=''};
+ return h`<${Pg} t="Gửi phản hồi" s="Không theo dõi trạng thái xử lý trong ứng dụng"><form class="card g" noValidate onSubmit=${e=>{e.preventDefault();if(!t.trim()){setEr('Nhập mô tả góp ý hoặc lỗi');return}setCode('FB-'+(1000+Math.floor(Math.random()*9000)));toast('Đã gửi phản hồi');setT('');setN([])}}><${Sg} v=${k} set=${setK} o=${['Góp ý','Báo lỗi','Khác']} l="Loại"/><div><label for="fd">Mô tả</label><textarea id="fd" value=${t} onInput=${e=>setT(e.target.value)}></textarea></div>${er&&h`<div class="err" role="alert"><${Ic} n="alert"/>${er}</div>`}
+ <div class="row" style=${{flexWrap:'wrap',justifyContent:'flex-start'}}>${n.map(x=>h`<span class="chip" key=${x}>${x}</span>`)}${n.length<3&&h`<label class="btn" style=${{margin:0}}><${Ic} n="img"/>Đính kèm (tối đa 3 ảnh, 5 MB)<input type="file" accept="image/*" multiple hidden onChange=${pick}/></label>`}</div><button class="btn p">Gửi phản hồi</button></form>${code&&h`<div class="card" role="status">Mã phản hồi của bạn: <b class="num">${code}</b></div>`}</${Pg}>`}
+
+/* 21. ADMIN */
+function Admin(){const D=[['FB-1042','Báo lỗi','an@mail.com','Không tải được ảnh chứng từ HEIC','28/11'],['FB-1041','Góp ý','binh@mail.com','Muốn thêm nhắc thanh toán tự động','27/11'],['FB-1040','Khác','chi@mail.com','Hỏi về xóa tài khoản','26/11'],['FB-1039','Báo lỗi','dung@mail.com','Biểu đồ bị lệch trên điện thoại','25/11']];const[q,setQ]=useState('');const[f,setF]=useState('Tất cả');const[s,setS]=useState(null);
+ const L=D.filter(r=>(r[0]+r[2]).toLowerCase().includes(q.toLowerCase())&&(f==='Tất cả'||r[1]===f));
+ return h`<${Pg} t="Admin Dashboard" s="Quản trị phản hồi · chỉ chủ sở hữu webapp" r=${h`<span class="chip"><${Ic} n="shield"/>Admin</span>`}><div class="row" style=${{flexWrap:'wrap',justifyContent:'flex-start'}}><div style=${{flex:'1 1 200px'}}><input type="text" aria-label="Tìm" placeholder="Tìm theo mã hoặc email" value=${q} onInput=${e=>setQ(e.target.value)}/></div><${Sg} v=${f} set=${setF} o=${['Tất cả','Góp ý','Báo lỗi','Khác']} l="Loại"/></div>
+ <div class="card" style=${{overflowX:'auto'}}><table><thead><tr><th>Mã</th><th>Loại</th><th>Email</th><th>Ngày</th><th></th></tr></thead><tbody>${L.map(r=>h`<tr key=${r[0]}><td class="num">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[4]}</td><td><button class="btn" onClick=${()=>setS(r)}>Xem</button></td></tr>`)}</tbody></table></div>
+ ${s&&h`<${Modal} title=${'Phản hồi '+s[0]} onClose=${()=>setS(null)}><div class="chip">${s[1]}</div><p>${s[3]}</p><div class="mut sm">${s[2]}</div><div class="th" style=${{width:'100%',height:90,display:'grid',placeItems:'center',background:'var(--soft)'}}><${Ic} n="img"/></div></${Modal}>`}</${Pg}>`}
+
+/* HUB */
+const GRP=[['Bắt đầu',[['auth','Đăng nhập / Đăng ký','lock'],['plist','Danh sách dự án','folder'],['create','Tạo / Nhân bản dự án','plus'],['join','Tham gia qua QR','qr']]],['Trong dự án',[['dash','Dashboard dự án','home'],['exp','Khoản chi + chi tiết','list'],['add','Thêm / Sửa khoản chi','plus'],['fund','Quỹ và tạm ứng','wallet'],['settle','Quyết toán','scale'],['my','Tài chính của tôi','user'],['mem','Thành viên và yêu cầu','users'],['rep','Báo cáo và link','file'],['log','Activity Log','clock'],['cfg','Cài đặt dự án','sl'],['hand','Bàn giao Thủ quỹ','scale']]],['Dùng chung',[['notif','Thông báo','bell'],['prof','Hồ sơ và cài đặt','user'],['help','Help Center','help'],['fb','Feedback','msg']]],['Vận hành',[['admin','Admin Dashboard','shield']]]];
+function More({go}){return h`<${Pg} t="Tất cả màn hình" s="21 màn hình, theo hành trình người dùng">${GRP.map(([g,L])=>h`<section class="card" key=${g}><h2>${g}</h2>${L.map(([k,l,i])=>h`<button key=${k} class="li row" style=${{width:'100%',background:'none',border:0,borderTop:'1px solid var(--bd)',textAlign:'left',cursor:'pointer',font:'inherit',color:'inherit',minHeight:48}} onClick=${()=>go(k)}><span class="row"><${Ic} n=${i}/>${l}</span></button>`)}</section>`)}</${Pg}>`}
+
+/* APP */
+const GL=['auth','plist','create','join','admin','notif','prof','help','fb'];
+function App(){const[scr,setScr]=useState('auth');const[ex,setEx]=useState(seed);const[role,setRole]=useState('tq');const[paid,setPaid]=useState({'Lư':1});const[tm,setTm]=useState('');const bal=useMemo(()=>calc(ex),[ex]);
+ const toast=m=>{setTm(m);setTimeout(()=>setTm(''),2600)};const go=s=>{setScr(s);scrollTo(0,0)};
+ const V={auth:Auth,plist:PList,create:Create,join:Join,exp:ExpList,fund:Fund,my:My,mem:Mem,rep:Rep,log:Log,cfg:Cfg,hand:Hand,notif:Notif,prof:Prof,help:Help,fb:Fb,admin:Admin,more:More,dash:Dashboard,settle:Settle,add:Form};
+ const P={ex,setEx,bal,role,paid,setPaid,toast,go,onSave:e=>{setEx([...ex,e]);go('dash');toast('Đã lưu khoản chi “'+e.t+'”')}};const C=V[scr];
+ const NAV=[['dash','Tổng quan','home'],['exp','Khoản chi','list'],['add','Thêm chi','plus'],['fund','Quỹ','wallet'],['settle','Quyết toán','scale']];
+ const tb=h`<div class="top" style=${{marginBottom:8}}>${GL.includes(scr)?h`<button class="btn" onClick=${()=>go('plist')}><${Ic} n="folder"/>Dự án</button>`:h`<div role="group" aria-label="Xem với vai trò" class="seg"><button aria-pressed=${role==='tq'} onClick=${()=>setRole('tq')}>Thủ quỹ (${TQ})</button><button aria-pressed=${role==='tv'} onClick=${()=>setRole('tv')}>Thành viên (${ME})</button></div>`}<div class="row"><button class="btn" aria-label="Tất cả màn hình" onClick=${()=>go('more')}><${Ic} n="menu"/></button><button class="btn" aria-label="Thông báo" onClick=${()=>go('notif')}><${Ic} n="bell"/></button></div></div>`;
+ const nb=(k,l,i,c)=>h`<button class=${c} key=${k} aria-current=${scr===k?'page':undefined} onClick=${()=>go(k)}>${k==='add'&&c!=='nv'?h`<span class="fab"><${Ic} n=${i}/></span>`:h`<${Ic} n=${i}/>`}<span>${l}</span></button>`;
+ const Tm=tm&&h`<div class="toast" role="status">${tm}</div>`;
+ if(GL.includes(scr)||scr==='more')return h`<div class="app" style=${{gridTemplateColumns:'1fr'}}><main>${tb}<${C} ...${P}/></main>${Tm}</div>`;
+ return h`<div class="app"><aside class="side"><div class="brand">Chia<b>Tiền</b></div>${NAV.map(([k,l,i])=>nb(k,l,i,'nv'))}<div class="perf" style=${{margin:'8px 0'}}></div>${[['my','Tài chính của tôi','user'],['mem','Thành viên','users'],['rep','Báo cáo','file'],['log','Activity Log','clock'],['cfg','Cài đặt dự án','sl'],['hand','Bàn giao Thủ quỹ','scale'],['more','Tất cả màn hình','menu']].map(([k,l,i])=>nb(k,l,i,'nv'))}</aside>
+  <div><main>${tb}<${C} ...${P}/></main></div><nav class="bnav" aria-label="Điều hướng chính">${NAV.map(([k,l,i])=>nb(k,l,i,k==='add'?'add':''))}</nav>${Tm}</div>`}
+ReactDOM.createRoot(document.getElementById('root')).render(h`<${App}/>`);
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "name": "SplitFun",
+  "description": "Ứng dụng quản lý chi tiêu nhóm, quỹ chung, tạm ứng và quyết toán minh bạch.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

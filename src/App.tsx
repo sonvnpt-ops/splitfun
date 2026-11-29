@@ -1,0 +1,727 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AppShell } from './components/AppShell';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { api, getSessionToken, setSessionToken } from './lib/api';
+import {
+  clearAllOfflineCache,
+  readOfflineCache,
+  writeOfflineCache,
+} from './lib/offlineCache';
+import { ActivityLogPage } from './pages/ActivityLogPage';
+import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { AuthPage } from './pages/AuthPage';
+import { CreateProjectPage } from './pages/CreateProjectPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { ExpenseFormPage } from './pages/ExpenseFormPage';
+import { ExpensesPage } from './pages/ExpensesPage';
+import { FeedbackPage } from './pages/FeedbackPage';
+import { FundPage } from './pages/FundPage';
+import { HandoverPage } from './pages/HandoverPage';
+import { HelpCenterPage } from './pages/HelpCenterPage';
+import { JoinProjectPage } from './pages/JoinProjectPage';
+import { MembersPage } from './pages/MembersPage';
+import { MorePage } from './pages/MorePage';
+import { MyFinancePage } from './pages/MyFinancePage';
+import { NotificationsPage } from './pages/NotificationsPage';
+import { ProfilePage } from './pages/ProfilePage';
+import { ProjectSettingsPage } from './pages/ProjectSettingsPage';
+import { ProjectsPage } from './pages/ProjectsPage';
+import { ReportsPage } from './pages/ReportsPage';
+import { SettlementPage } from './pages/SettlementPage';
+import type {
+  Expense,
+  Locale,
+  NotificationItem,
+  ProjectCardDTO,
+  ProjectDetailDTO,
+  ThemeMode,
+  UserProfile,
+} from './shared/types';
+
+export default function App() {
+  const isOnline = useOnlineStatus();
+  const isOffline = !isOnline;
+
+  const [authChecked, setAuthChecked] = useState(false);
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [locale, setLocale] = useState<Locale>('vi');
+  const [theme, setTheme] = useState<ThemeMode>('system');
+
+  const [screen, setScreen] = useState<string>('plist');
+  const [projects, setProjects] = useState<ProjectCardDTO[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(false);
+
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [projectDetail, setProjectDetail] = useState<ProjectDetailDTO | null>(null);
+  const [selectedExpenseId, setSelectedExpenseId] = useState<string | null>(null);
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [cloningExpense, setCloningExpense] = useState<Expense | null>(null);
+
+  const [joinToken, setJoinToken] = useState<string | null>(null);
+  const [reportToken, setReportToken] = useState<string | null>(null);
+  const [tokenReportDetail, setTokenReportDetail] = useState<ProjectDetailDTO | null>(null);
+  const [tokenReportError, setTokenReportError] = useState<string | null>(null);
+
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const intendedDeepLinkRef = useRef<{ type: 'join' | 'report'; token: string } | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3000);
+  }, []);
+
+  // Apply theme class cleanly (Tailwind v4 @custom-variant dark)
+  useEffect(() => {
+    const apply = () => {
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const shouldDark = theme === 'dark' || (theme === 'system' && prefersDark);
+      document.documentElement.classList.toggle('dark', shouldDark);
+    };
+    apply();
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [theme]);
+
+  // Check URL deep links (?join=... or ?report=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const jTok = params.get('join');
+    const rTok = params.get('report');
+    if (jTok) {
+      intendedDeepLinkRef.current = { type: 'join', token: jTok };
+      setJoinToken(jTok);
+    } else if (rTok) {
+      intendedDeepLinkRef.current = { type: 'report', token: rTok };
+      setReportToken(rTok);
+    }
+  }, []);
+
+  // Load initial auth session (or offline cached user)
+  useEffect(() => {
+    const token = getSessionToken();
+    if (!token) {
+      setAuthChecked(true);
+      return;
+    }
+    if (!navigator.onLine) {
+      const cachedUser = readOfflineCache<UserProfile>('user');
+      if (cachedUser) {
+        setUser(cachedUser);
+        setLocale(cachedUser.locale);
+        setTheme(cachedUser.theme);
+      }
+      setAuthChecked(true);
+      return;
+    }
+
+    api
+      .me()
+      .then((res) => {
+        setUser(res.user);
+        setLocale(res.user.locale);
+        setTheme(res.user.theme);
+        writeOfflineCache('user', res.user);
+      })
+      .catch(() => {
+        setSessionToken(null);
+      })
+      .finally(() => setAuthChecked(true));
+  }, []);
+
+  const loadProjects = useCallback(async () => {
+    if (!user) return;
+    if (!navigator.onLine) {
+      const cached = readOfflineCache<ProjectCardDTO[]>('projects');
+      if (cached) setProjects(cached);
+      return;
+    }
+    setLoadingProjects(true);
+    try {
+      const res = await api.listProjects();
+      setProjects(res.projects);
+      writeOfflineCache('projects', res.projects);
+    } catch {
+      const cached = readOfflineCache<ProjectCardDTO[]>('projects');
+      if (cached) setProjects(cached);
+    } finally {
+      setLoadingProjects(false);
+    }
+  }, [user]);
+
+  const loadProjectDetail = useCallback(
+    async (pid: string) => {
+      if (!user) return;
+      if (!navigator.onLine) {
+        const cached = readOfflineCache<ProjectDetailDTO>(`project_${pid}`);
+        if (cached) setProjectDetail(cached);
+        return;
+      }
+      try {
+        const res = await api.getProjectDetail(pid);
+        setProjectDetail(res);
+        writeOfflineCache(`project_${pid}`, res);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Không tải được dữ liệu dự án');
+      }
+    },
+    [user, showToast]
+  );
+
+  const loadNotifications = useCallback(async () => {
+    if (!user) return;
+    if (!navigator.onLine) {
+      const cached = readOfflineCache<NotificationItem[]>('notifications');
+      if (cached) setNotifications(cached);
+      return;
+    }
+    try {
+      const res = await api.getNotifications();
+      setNotifications(res.notifications);
+      writeOfflineCache('notifications', res.notifications);
+    } catch {
+      // ignore
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    loadProjects();
+    loadNotifications();
+
+    if (intendedDeepLinkRef.current) {
+      const dl = intendedDeepLinkRef.current;
+      intendedDeepLinkRef.current = null;
+      if (dl.type === 'join') {
+        setJoinToken(dl.token);
+        setScreen('join');
+      } else {
+        setReportToken(dl.token);
+        setScreen('report-token');
+      }
+    }
+  }, [user, loadProjects, loadNotifications]);
+
+  useEffect(() => {
+    if (activeProjectId && user) {
+      loadProjectDetail(activeProjectId);
+    }
+  }, [activeProjectId, user, loadProjectDetail]);
+
+  // Read-only report link loader
+  useEffect(() => {
+    if (screen === 'report-token' && reportToken && user) {
+      setTokenReportError(null);
+      api
+        .getReportByToken(reportToken)
+        .then(setTokenReportDetail)
+        .catch((err) => {
+          setTokenReportDetail(null);
+          setTokenReportError(err instanceof Error ? err.message : 'Link báo cáo không hợp lệ');
+        });
+    }
+  }, [screen, reportToken, user]);
+
+  // Real-time SSE listener with 400ms debounce (R-3.4)
+  useEffect(() => {
+    if (!user || isOffline) return;
+    const token = getSessionToken();
+    if (!token) return;
+
+    const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+    let debounceTimer: number | null = null;
+
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data) as {
+          projectId?: string;
+          scope?: string;
+          actorId?: string;
+        };
+        if (msg.scope === 'connected' || msg.actorId === user.id) return;
+        if (debounceTimer) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(() => {
+          loadProjects();
+          loadNotifications();
+          if (activeProjectId && (!msg.projectId || msg.projectId === activeProjectId)) {
+            loadProjectDetail(activeProjectId);
+          }
+        }, 400);
+      } catch {
+        // ignore
+      }
+    };
+
+    return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      es.close();
+    };
+  }, [user, isOffline, activeProjectId, loadProjects, loadProjectDetail, loadNotifications]);
+
+  // Sync back online
+  useEffect(() => {
+    if (isOnline && user) {
+      loadProjects();
+      loadNotifications();
+      if (activeProjectId) loadProjectDetail(activeProjectId);
+    }
+  }, [isOnline, user, activeProjectId, loadProjects, loadNotifications, loadProjectDetail]);
+
+  const handleAuthenticated = (token: string, u: UserProfile) => {
+    setSessionToken(token);
+    setUser(u);
+    setLocale(u.locale);
+    setTheme(u.theme);
+    writeOfflineCache('user', u);
+    setScreen('plist');
+  };
+
+  const handleLogout = async () => {
+    try {
+      if (isOnline) await api.logout();
+    } catch {
+      // ignore
+    }
+    setSessionToken(null);
+    clearAllOfflineCache();
+    setUser(null);
+    setActiveProjectId(null);
+    setProjectDetail(null);
+    setProjects([]);
+    setScreen('plist');
+  };
+
+  const handleLogoutAll = async () => {
+    try {
+      await api.logoutAll();
+    } catch {
+      // ignore
+    }
+    showToast(locale === 'en' ? 'Signed out from all devices' : 'Đã đăng xuất khỏi mọi thiết bị');
+    handleLogout();
+  };
+
+  const handleLocaleChange = async (next: Locale) => {
+    setLocale(next);
+    if (user && isOnline) {
+      try {
+        const res = await api.updateProfile({ locale: next });
+        setUser(res.user);
+        writeOfflineCache('user', res.user);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleThemeChange = async (next: ThemeMode) => {
+    setTheme(next);
+    if (user && isOnline) {
+      try {
+        const res = await api.updateProfile({ theme: next });
+        setUser(res.user);
+        writeOfflineCache('user', res.user);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const navigate = (nextScreen: string) => {
+    if (nextScreen === 'join-demo') {
+      setJoinToken('phuquoc-2027-invite');
+      setScreen('join');
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (nextScreen === 'add') {
+      setEditingExpense(null);
+      setCloningExpense(null);
+    }
+    if (nextScreen !== 'exp') {
+      setSelectedExpenseId(null);
+    }
+    setScreen(nextScreen);
+    window.scrollTo(0, 0);
+  };
+
+  const openProject = (pid: string) => {
+    setActiveProjectId(pid);
+    setSelectedExpenseId(null);
+    setEditingExpense(null);
+    setCloningExpense(null);
+    setScreen('dash');
+    window.scrollTo(0, 0);
+  };
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-[var(--sf-bg)] flex items-center justify-center text-sm text-[var(--sf-muted)]">
+        SplitFun...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthPage
+        locale={locale}
+        onLocaleChange={setLocale}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
+  const canAddExpense = Boolean(
+    projectDetail &&
+      projectDetail.myStatus === 'active' &&
+      projectDetail.project.status !== 'ended'
+  );
+
+  const renderScreen = () => {
+    if (screen === 'plist') {
+      return (
+        <ProjectsPage
+          projects={projects}
+          loading={loadingProjects}
+          locale={locale}
+          isOffline={isOffline}
+          onOpenProject={openProject}
+          onCreateProject={() => navigate('create')}
+          onJoinByToken={(tok) => {
+            setJoinToken(tok);
+            navigate('join');
+          }}
+        />
+      );
+    }
+
+    if (screen === 'create') {
+      return (
+        <CreateProjectPage
+          existingProjects={projects}
+          locale={locale}
+          onCancel={() => navigate(activeProjectId ? 'dash' : 'plist')}
+          onCreated={(pid) => {
+            loadProjects();
+            openProject(pid);
+          }}
+          onToast={showToast}
+        />
+      );
+    }
+
+    if (screen === 'join' && joinToken) {
+      return (
+        <JoinProjectPage
+          token={joinToken}
+          locale={locale}
+          onBack={() => navigate('plist')}
+          onOpenProject={(pid) => {
+            loadProjects();
+            openProject(pid);
+          }}
+          onToast={showToast}
+        />
+      );
+    }
+
+    if (screen === 'report-token') {
+      if (tokenReportError) {
+        return (
+          <div className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-8 text-center space-y-3">
+            <p className="text-sm font-semibold text-[var(--sf-neg)]">{tokenReportError}</p>
+            <button
+              type="button"
+              onClick={() => navigate('plist')}
+              className="min-h-[44px] px-4 rounded-xl bg-[var(--sf-primary)] text-[var(--sf-on-primary)] text-sm font-semibold"
+            >
+              {locale === 'en' ? 'Back to Projects' : 'Về danh sách dự án'}
+            </button>
+          </div>
+        );
+      }
+      if (!tokenReportDetail) {
+        return (
+          <div className="p-8 text-center text-sm text-[var(--sf-muted)]">
+            {locale === 'en' ? 'Loading shared report...' : 'Đang tải báo cáo chỉ đọc...'}
+          </div>
+        );
+      }
+      return (
+        <ReportsPage
+          detail={tokenReportDetail}
+          locale={locale}
+          isOffline={isOffline}
+          readOnlyTokenMode
+          onRefresh={() => {}}
+          onToast={showToast}
+        />
+      );
+    }
+
+    if (screen === 'notif') {
+      return (
+        <NotificationsPage
+          notifications={notifications}
+          locale={locale}
+          onOpenNotification={(n) => {
+            if (n.projectId) {
+              setActiveProjectId(n.projectId);
+              const mapTarget: Record<string, string> = {
+                expenses: 'exp',
+                settlement: 'settle',
+                members: 'mem',
+                fund: 'fund',
+                handover: 'hand',
+                dash: 'dash',
+              };
+              navigate(mapTarget[n.targetScreen ?? 'dash'] ?? 'dash');
+            }
+          }}
+        />
+      );
+    }
+
+    if (screen === 'prof') {
+      return (
+        <ProfilePage
+          user={user}
+          locale={locale}
+          theme={theme}
+          isOffline={isOffline}
+          onUserUpdated={(u) => {
+            setUser(u);
+            writeOfflineCache('user', u);
+          }}
+          onLocaleChange={handleLocaleChange}
+          onThemeChange={handleThemeChange}
+          onLogout={handleLogout}
+          onLogoutAll={handleLogoutAll}
+          onToast={showToast}
+        />
+      );
+    }
+
+    if (screen === 'help') return <HelpCenterPage locale={locale} />;
+    if (screen === 'fb')
+      return <FeedbackPage locale={locale} isOffline={isOffline} onToast={showToast} />;
+    if (screen === 'admin')
+      return (
+        <AdminDashboardPage
+          isAdmin={user.isAdmin}
+          locale={locale}
+          onToast={(msg) => {
+            showToast(msg);
+            if (activeProjectId) loadProjectDetail(activeProjectId);
+          }}
+        />
+      );
+    if (screen === 'more')
+      return (
+        <MorePage
+          hasActiveProject={Boolean(projectDetail)}
+          isAdmin={user.isAdmin}
+          locale={locale}
+          onNavigate={navigate}
+        />
+      );
+
+    // Project-scoped screens
+    if (!projectDetail) {
+      return (
+        <ProjectsPage
+          projects={projects}
+          loading={loadingProjects}
+          locale={locale}
+          isOffline={isOffline}
+          onOpenProject={openProject}
+          onCreateProject={() => navigate('create')}
+          onJoinByToken={(tok) => {
+            setJoinToken(tok);
+            navigate('join');
+          }}
+        />
+      );
+    }
+
+    const refreshAll = () => {
+      if (activeProjectId) loadProjectDetail(activeProjectId);
+      loadProjects();
+      loadNotifications();
+    };
+
+    switch (screen) {
+      case 'dash':
+        return (
+          <DashboardPage
+            detail={projectDetail}
+            currentUserId={user.id}
+            locale={locale}
+            isOffline={isOffline}
+            onNavigate={navigate}
+            onOpenExpense={(expId) => {
+              setSelectedExpenseId(expId);
+              setScreen('exp');
+            }}
+            onRefresh={refreshAll}
+            onToast={showToast}
+          />
+        );
+      case 'exp':
+        return (
+          <ExpensesPage
+            detail={projectDetail}
+            currentUserId={user.id}
+            selectedExpenseId={selectedExpenseId}
+            onSelectExpense={setSelectedExpenseId}
+            locale={locale}
+            isOffline={isOffline}
+            onAddNew={() => navigate('add')}
+            onEditExpense={(exp) => {
+              setEditingExpense(exp);
+              setCloningExpense(null);
+              setScreen('add');
+            }}
+            onCloneExpense={(exp) => {
+              setEditingExpense(null);
+              setCloningExpense(exp);
+              setScreen('add');
+            }}
+            onRefresh={refreshAll}
+            onToast={showToast}
+          />
+        );
+      case 'add':
+        return (
+          <ExpenseFormPage
+            detail={projectDetail}
+            currentUserId={user.id}
+            editingExpense={editingExpense}
+            cloningExpense={cloningExpense}
+            locale={locale}
+            isOffline={isOffline}
+            onCancel={() => navigate(editingExpense ? 'exp' : 'dash')}
+            onSaved={() => {
+              setEditingExpense(null);
+              setCloningExpense(null);
+              refreshAll();
+              navigate('exp');
+            }}
+            onToast={showToast}
+          />
+        );
+      case 'fund':
+        return (
+          <FundPage
+            detail={projectDetail}
+            locale={locale}
+            isOffline={isOffline}
+            onRefresh={refreshAll}
+            onToast={showToast}
+          />
+        );
+      case 'settle':
+        return (
+          <SettlementPage
+            detail={projectDetail}
+            locale={locale}
+            isOffline={isOffline}
+            onRefresh={refreshAll}
+            onToast={showToast}
+          />
+        );
+      case 'my':
+        return (
+          <MyFinancePage
+            detail={projectDetail}
+            currentUserId={user.id}
+            locale={locale}
+          />
+        );
+      case 'mem':
+        return (
+          <MembersPage
+            detail={projectDetail}
+            currentUserId={user.id}
+            locale={locale}
+            isOffline={isOffline}
+            onRefresh={refreshAll}
+            onLeftProject={() => {
+              setActiveProjectId(null);
+              setProjectDetail(null);
+              loadProjects();
+              navigate('plist');
+            }}
+            onToast={showToast}
+          />
+        );
+      case 'rep':
+        return (
+          <ReportsPage
+            detail={projectDetail}
+            locale={locale}
+            isOffline={isOffline}
+            onRefresh={refreshAll}
+            onToast={showToast}
+          />
+        );
+      case 'log':
+        return <ActivityLogPage detail={projectDetail} locale={locale} />;
+      case 'cfg':
+        return (
+          <ProjectSettingsPage
+            detail={projectDetail}
+            locale={locale}
+            isOffline={isOffline}
+            onRefresh={refreshAll}
+            onCloneProject={() => navigate('create')}
+            onToast={showToast}
+          />
+        );
+      case 'hand':
+        return (
+          <HandoverPage
+            detail={projectDetail}
+            currentUserId={user.id}
+            locale={locale}
+            isOffline={isOffline}
+            onRefresh={refreshAll}
+            onToast={showToast}
+          />
+        );
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <>
+      <AppShell
+        user={user}
+        locale={locale}
+        isOffline={isOffline}
+        screen={screen}
+        activeProjectName={projectDetail?.project.name ?? null}
+        hasActiveProject={Boolean(projectDetail)}
+        canAddExpense={canAddExpense}
+        onNavigate={navigate}
+      >
+        {renderScreen()}
+      </AppShell>
+
+      {toastMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed left-1/2 -translate-x-1/2 bottom-20 lg:bottom-6 z-50 rounded-xl bg-[var(--sf-ink)] text-[var(--sf-bg)] px-4 py-2.5 text-sm font-semibold shadow-lg whitespace-nowrap max-w-[90vw] truncate"
+        >
+          {toastMsg}
+        </div>
+      )}
+    </>
+  );
+}
