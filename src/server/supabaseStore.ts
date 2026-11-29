@@ -34,19 +34,50 @@ export interface SplitFunDbData {
   feedbacks: FeedbackItem[];
 }
 
+export interface SupabaseEnvInput {
+  SUPABASE_URL?: string;
+  SUPABASE_ANON_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
+  APP_URL?: string;
+}
+
+export interface SnapshotIds {
+  projects: Set<string>;
+  members: Set<string>;
+  joinRequests: Set<string>;
+  expenses: Set<string>;
+  fundTransactions: Set<string>;
+  settlementPayments: Set<string>;
+  handovers: Set<string>;
+  backups: Set<string>;
+  reportLinks: Set<string>;
+  notifications: Set<string>;
+  activityLogs: Set<string>;
+  feedbacks: Set<string>;
+}
+
 function cleanEnv(raw: string | undefined): string {
   return (raw || '').trim().replace(/^["']|["']$/g, '').trim();
 }
 
-function getEnvConfig() {
-  const url = cleanEnv(process.env.SUPABASE_URL);
-  const anonKey = cleanEnv(process.env.SUPABASE_ANON_KEY);
-  const serviceRoleKey = cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY);
+function readNodeEnv(name: keyof SupabaseEnvInput): string | undefined {
+  if (typeof process !== 'undefined' && process.env) {
+    return process.env[name];
+  }
+  return undefined;
+}
+
+export function getEnvConfig(env?: SupabaseEnvInput) {
+  const url = cleanEnv(env?.SUPABASE_URL ?? readNodeEnv('SUPABASE_URL'));
+  const anonKey = cleanEnv(env?.SUPABASE_ANON_KEY ?? readNodeEnv('SUPABASE_ANON_KEY'));
+  const serviceRoleKey = cleanEnv(
+    env?.SUPABASE_SERVICE_ROLE_KEY ?? readNodeEnv('SUPABASE_SERVICE_ROLE_KEY')
+  );
   return { url, anonKey, serviceRoleKey };
 }
 
-export function isSupabaseEnabled(): boolean {
-  const { url, anonKey, serviceRoleKey } = getEnvConfig();
+export function isSupabaseEnabled(env?: SupabaseEnvInput): boolean {
+  const { url, anonKey, serviceRoleKey } = getEnvConfig(env);
   return Boolean(url && anonKey && serviceRoleKey);
 }
 
@@ -55,26 +86,35 @@ let cachedAdminSig = '';
 let cachedAuth: SupabaseClient | null = null;
 let cachedAuthSig = '';
 
+function decodeBase64UrlJson(segment: string): Record<string, unknown> | null {
+  try {
+    const padded = segment.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(segment.length / 4) * 4, '=');
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const text = new TextDecoder().decode(bytes);
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 function isNonServiceRoleKey(key: string): boolean {
   if (key.startsWith('sb_publishable_')) return true;
   const parts = key.split('.');
   if (parts.length === 3) {
-    try {
-      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
-        role?: string;
-      };
-      if (payload.role && payload.role !== 'service_role') {
-        return true;
-      }
-    } catch {
-      // ignore malformed JWT
+    const payload = decodeBase64UrlJson(parts[1]);
+    if (payload && typeof payload.role === 'string' && payload.role !== 'service_role') {
+      return true;
     }
   }
   return false;
 }
 
-function getAdminClient(): SupabaseClient {
-  const { url, serviceRoleKey } = getEnvConfig();
+function getAdminClient(env?: SupabaseEnvInput): SupabaseClient {
+  const { url, serviceRoleKey } = getEnvConfig(env);
   if (!url || !serviceRoleKey) {
     throw new Error('Supabase server credentials are not configured');
   }
@@ -93,8 +133,8 @@ function getAdminClient(): SupabaseClient {
   return cachedAdmin;
 }
 
-function getAuthClient(): SupabaseClient {
-  const { url, anonKey } = getEnvConfig();
+function getAuthClient(env?: SupabaseEnvInput): SupabaseClient {
+  const { url, anonKey } = getEnvConfig(env);
   if (!url || !anonKey) {
     throw new Error('Supabase auth credentials are not configured');
   }
@@ -143,9 +183,10 @@ function mapSupabaseUserToProfile(su: SupabaseUser, existing?: UserProfile): Use
 
 export async function ensureSupabaseProfile(
   su: SupabaseUser,
-  usersMap: Record<string, UserProfile>
+  usersMap: Record<string, UserProfile>,
+  env?: SupabaseEnvInput
 ): Promise<UserProfile> {
-  const admin = getAdminClient();
+  const admin = getAdminClient(env);
   const existing = usersMap[su.id];
   const profile = mapSupabaseUserToProfile(su, existing);
   if (!existing) {
@@ -164,14 +205,15 @@ export async function ensureSupabaseProfile(
 
 export async function verifySupabaseBearerToken(
   token: string,
-  usersMap: Record<string, UserProfile>
+  usersMap: Record<string, UserProfile>,
+  env?: SupabaseEnvInput
 ): Promise<UserProfile | null> {
   if (!token) return null;
   try {
-    const admin = getAdminClient();
+    const admin = getAdminClient(env);
     const { data, error } = await admin.auth.getUser(token);
     if (error || !data.user) return null;
-    const profile = await ensureSupabaseProfile(data.user, usersMap);
+    const profile = await ensureSupabaseProfile(data.user, usersMap, env);
     if (profile.deletedAt) return null;
     return profile;
   } catch {
@@ -182,14 +224,15 @@ export async function verifySupabaseBearerToken(
 export async function signInWithSupabaseEmail(
   email: string,
   password: string,
-  usersMap: Record<string, UserProfile>
+  usersMap: Record<string, UserProfile>,
+  env?: SupabaseEnvInput
 ): Promise<{ token: string; user: UserProfile }> {
-  const auth = getAuthClient();
+  const auth = getAuthClient(env);
   const { data, error } = await auth.auth.signInWithPassword({ email, password });
   if (error || !data.session || !data.user) {
     throw new Error(error?.message || 'Email hoặc mật khẩu không đúng');
   }
-  const user = await ensureSupabaseProfile(data.user, usersMap);
+  const user = await ensureSupabaseProfile(data.user, usersMap, env);
   if (user.deletedAt) {
     throw new Error('Tài khoản đã bị xóa');
   }
@@ -200,9 +243,10 @@ export async function signUpWithSupabaseEmail(
   email: string,
   password: string,
   displayName: string,
-  usersMap: Record<string, UserProfile>
+  usersMap: Record<string, UserProfile>,
+  env?: SupabaseEnvInput
 ): Promise<{ token?: string; user?: UserProfile }> {
-  const auth = getAuthClient();
+  const auth = getAuthClient(env);
   const { data, error } = await auth.auth.signUp({
     email,
     password,
@@ -214,14 +258,18 @@ export async function signUpWithSupabaseEmail(
     throw new Error(error.message);
   }
   if (data.session && data.user) {
-    const user = await ensureSupabaseProfile(data.user, usersMap);
+    const user = await ensureSupabaseProfile(data.user, usersMap, env);
     return { token: data.session.access_token, user };
   }
   return {};
 }
 
-export async function requestSupabaseOtp(email: string, purpose: 'forgot' | 'unlock'): Promise<void> {
-  const auth = getAuthClient();
+export async function requestSupabaseOtp(
+  email: string,
+  purpose: 'forgot' | 'unlock',
+  env?: SupabaseEnvInput
+): Promise<void> {
+  const auth = getAuthClient(env);
   if (purpose === 'forgot') {
     const { error } = await auth.auth.resetPasswordForEmail(email);
     if (error) throw new Error(error.message);
@@ -235,10 +283,11 @@ export async function verifySupabaseOtp(
   email: string,
   code: string,
   usersMap: Record<string, UserProfile>,
-  newPassword?: string
+  newPassword?: string,
+  env?: SupabaseEnvInput
 ): Promise<{ token: string; user: UserProfile }> {
-  const auth = getAuthClient();
-  const admin = getAdminClient();
+  const auth = getAuthClient(env);
+  const admin = getAdminClient(env);
   const typesToTry: Array<'signup' | 'email' | 'recovery'> = newPassword
     ? ['recovery', 'email']
     : ['signup', 'email'];
@@ -270,7 +319,7 @@ export async function verifySupabaseOtp(
     if (pwErr) throw new Error(pwErr.message);
   }
 
-  const user = await ensureSupabaseProfile(verifiedSession.user, usersMap);
+  const user = await ensureSupabaseProfile(verifiedSession.user, usersMap, env);
   return { token: verifiedSession.access_token, user };
 }
 
@@ -280,8 +329,10 @@ export interface SupabaseProvidersStatus {
   facebook: boolean;
 }
 
-export async function getSupabaseEnabledProviders(): Promise<SupabaseProvidersStatus> {
-  const { url, anonKey } = getEnvConfig();
+export async function getSupabaseEnabledProviders(
+  env?: SupabaseEnvInput
+): Promise<SupabaseProvidersStatus> {
+  const { url, anonKey } = getEnvConfig(env);
   if (!url || !anonKey) {
     return { email: true, google: true, facebook: true };
   }
@@ -306,16 +357,17 @@ export async function getSupabaseEnabledProviders(): Promise<SupabaseProvidersSt
 
 export async function getSupabaseOAuthUrl(
   provider: 'google' | 'facebook',
-  redirectTo: string
+  redirectTo: string,
+  env?: SupabaseEnvInput
 ): Promise<string> {
   const label = provider === 'google' ? 'Google' : 'Facebook';
-  const providers = await getSupabaseEnabledProviders();
+  const providers = await getSupabaseEnabledProviders(env);
   if (!providers[provider]) {
     throw new Error(
       `Đăng nhập ${label} chưa được bật trên dự án Supabase. Vui lòng bật ${label} trong Supabase Dashboard → Authentication → Providers (hoặc đăng nhập bằng Email & Mật khẩu).`
     );
   }
-  const auth = getAuthClient();
+  const auth = getAuthClient(env);
   const { data, error } = await auth.auth.signInWithOAuth({
     provider,
     options: {
@@ -360,11 +412,12 @@ export async function getSupabaseOAuthUrl(
 
 export async function exchangeSupabaseOAuth(
   params: { accessToken?: string; code?: string },
-  usersMap: Record<string, UserProfile>
+  usersMap: Record<string, UserProfile>,
+  env?: SupabaseEnvInput
 ): Promise<{ token: string; user: UserProfile }> {
-  const auth = getAuthClient();
+  const auth = getAuthClient(env);
   if (params.accessToken) {
-    const user = await verifySupabaseBearerToken(params.accessToken, usersMap);
+    const user = await verifySupabaseBearerToken(params.accessToken, usersMap, env);
     if (!user) throw new Error('Phiên đăng nhập OAuth không hợp lệ');
     return { token: params.accessToken, user };
   }
@@ -373,15 +426,19 @@ export async function exchangeSupabaseOAuth(
     if (error || !data.session || !data.user) {
       throw new Error(error?.message || 'Không xác thực được phiên OAuth');
     }
-    const user = await ensureSupabaseProfile(data.user, usersMap);
+    const user = await ensureSupabaseProfile(data.user, usersMap, env);
     return { token: data.session.access_token, user };
   }
   throw new Error('Thiếu thông tin xác thực OAuth');
 }
 
-export async function signOutSupabaseUser(token: string, scope: 'local' | 'global'): Promise<void> {
+export async function signOutSupabaseUser(
+  token: string,
+  scope: 'local' | 'global',
+  env?: SupabaseEnvInput
+): Promise<void> {
   try {
-    const admin = getAdminClient();
+    const admin = getAdminClient(env);
     await admin.auth.admin.signOut(token, scope);
   } catch {
     // Ignore errors on signout if token already expired
@@ -476,8 +533,8 @@ function projectToRow(p: Project) {
   };
 }
 
-export async function loadStateFromSupabase(): Promise<SplitFunDbData> {
-  const admin = getAdminClient();
+export async function loadStateFromSupabase(env?: SupabaseEnvInput): Promise<SplitFunDbData> {
+  const admin = getAdminClient(env);
   const [
     profilesRes,
     projectsRes,
@@ -693,26 +750,8 @@ export async function loadStateFromSupabase(): Promise<SplitFunDbData> {
   };
 }
 
-let writeQueue: Promise<void> = Promise.resolve();
-let lastSyncedSnapshot: string | null = null;
-let lastSyncedIds: {
-  projects: Set<string>;
-  members: Set<string>;
-  joinRequests: Set<string>;
-  expenses: Set<string>;
-  fundTransactions: Set<string>;
-  settlementPayments: Set<string>;
-  handovers: Set<string>;
-  backups: Set<string>;
-  reportLinks: Set<string>;
-  notifications: Set<string>;
-  activityLogs: Set<string>;
-  feedbacks: Set<string>;
-} | null = null;
-
-export function markSupabaseLoadedSnapshot(data: SplitFunDbData) {
-  lastSyncedSnapshot = JSON.stringify(data);
-  lastSyncedIds = {
+export function captureSnapshotIds(data: SplitFunDbData): SnapshotIds {
+  return {
     projects: new Set(Object.keys(data.projects)),
     members: new Set(data.members.map((m) => `${m.projectId}::${m.userId}`)),
     joinRequests: new Set(data.joinRequests.map((x) => x.id)),
@@ -728,271 +767,287 @@ export function markSupabaseLoadedSnapshot(data: SplitFunDbData) {
   };
 }
 
-export function enqueueSupabaseSync(data: SplitFunDbData): Promise<void> {
+export async function syncSupabaseSnapshot(
+  copy: SplitFunDbData,
+  prevIds: SnapshotIds | null,
+  env?: SupabaseEnvInput
+): Promise<void> {
+  const admin = getAdminClient(env);
+
+  // 1. Upsert profiles
+  const profileRows = Object.values(copy.users).map(profileToRow);
+  if (profileRows.length > 0) {
+    const { error } = await admin.from('profiles').upsert(profileRows, { onConflict: 'id' });
+    if (error) console.error('Supabase profiles upsert error:', error.message);
+  }
+
+  // 2. Upsert projects
+  const projectRows = Object.values(copy.projects).map(projectToRow);
+  if (projectRows.length > 0) {
+    const { error } = await admin.from('projects').upsert(projectRows, { onConflict: 'id' });
+    if (error) console.error('Supabase projects upsert error:', error.message);
+  }
+
+  // 3. Upsert child tables in parallel
+  const ops: Array<PromiseLike<unknown>> = [];
+
+  if (copy.members.length > 0) {
+    ops.push(
+      admin.from('project_members').upsert(
+        copy.members.map((m) => ({
+          project_id: m.projectId,
+          user_id: m.userId,
+          role: m.role,
+          status: m.status,
+          joined_at: m.joinedAt,
+          left_at: m.leftAt ?? null,
+        })),
+        { onConflict: 'project_id,user_id' }
+      )
+    );
+  }
+
+  if (copy.joinRequests.length > 0) {
+    ops.push(
+      admin.from('join_requests').upsert(
+        copy.joinRequests.map((jr) => ({
+          id: jr.id,
+          project_id: jr.projectId,
+          user_id: jr.userId,
+          status: jr.status,
+          reviewed_by: jr.reviewedBy ?? null,
+          created_at: jr.createdAt,
+        })),
+        { onConflict: 'id' }
+      )
+    );
+  }
+
+  if (copy.expenses.length > 0) {
+    ops.push(
+      admin.from('expenses').upsert(
+        copy.expenses.map((e) => ({
+          id: e.id,
+          project_id: e.projectId,
+          spent_on: e.spentOn,
+          title: e.title,
+          category: e.category,
+          amount_minor: e.amountMinor,
+          payer_id: e.payerId,
+          participant_ids: e.participantIds,
+          attachments: e.attachments,
+          created_by: e.createdBy,
+          locked_at: e.lockedAt,
+          client_request_id: e.clientRequestId,
+          created_at: e.createdAt,
+          updated_at: e.updatedAt,
+        })),
+        { onConflict: 'id' }
+      )
+    );
+  }
+
+  if (copy.fundTransactions.length > 0) {
+    ops.push(
+      admin.from('fund_transactions').upsert(
+        copy.fundTransactions.map((f) => ({
+          id: f.id,
+          project_id: f.projectId,
+          kind: f.kind,
+          member_id: f.memberId,
+          amount_minor: f.amountMinor,
+          note: f.note,
+          attachment_data_url: f.attachmentDataUrl ?? null,
+          client_request_id: f.clientRequestId,
+          created_by: f.createdBy,
+          created_at: f.createdAt,
+        })),
+        { onConflict: 'id' }
+      )
+    );
+  }
+
+  if (copy.settlementPayments.length > 0) {
+    ops.push(
+      admin.from('settlement_payments').upsert(
+        copy.settlementPayments.map((s) => ({
+          project_id: s.projectId,
+          member_id: s.memberId,
+          confirmed_by: s.confirmedBy,
+          confirmed_at: s.confirmedAt,
+          confirmed_net_minor: s.confirmedNetMinor,
+        })),
+        { onConflict: 'project_id,member_id' }
+      )
+    );
+  }
+
+  if (copy.handovers.length > 0) {
+    ops.push(
+      admin.from('treasurer_handovers').upsert(
+        copy.handovers.map((h) => ({
+          id: h.id,
+          project_id: h.projectId,
+          from_user_id: h.fromUserId,
+          to_user_id: h.toUserId,
+          reconciled_balance_minor: h.reconciledBalanceMinor,
+          reconciled_at: h.reconciledAt,
+          from_confirmed_at: h.fromConfirmedAt,
+          to_confirmed_at: h.toConfirmedAt,
+          expires_at: h.expiresAt,
+          status: h.status,
+          created_at: h.createdAt,
+        })),
+        { onConflict: 'id' }
+      )
+    );
+  }
+
+  if (copy.backups.length > 0) {
+    ops.push(
+      admin.from('project_backups').upsert(
+        copy.backups.map((b) => ({
+          id: b.id,
+          project_id: b.projectId,
+          created_by: b.createdBy,
+          label: b.label,
+          payload: b.payload,
+          created_at: b.createdAt,
+        })),
+        { onConflict: 'id' }
+      )
+    );
+  }
+
+  if (copy.reportLinks.length > 0) {
+    ops.push(
+      admin.from('report_links').upsert(
+        copy.reportLinks.map((rl) => ({
+          id: rl.id,
+          project_id: rl.projectId,
+          token: rl.token,
+          created_by: rl.createdBy,
+          revoked_at: rl.revokedAt,
+          created_at: rl.createdAt,
+        })),
+        { onConflict: 'id' }
+      )
+    );
+  }
+
+  if (copy.notifications.length > 0) {
+    ops.push(
+      admin.from('notifications').upsert(
+        copy.notifications.map((n) => ({
+          id: n.id,
+          user_id: n.userId,
+          project_id: n.projectId ?? null,
+          kind: n.kind,
+          title: n.title,
+          body: n.body,
+          target_screen: n.targetScreen ?? null,
+          created_at: n.createdAt,
+        })),
+        { onConflict: 'id' }
+      )
+    );
+  }
+
+  if (copy.activityLogs.length > 0) {
+    ops.push(
+      admin.from('activity_logs').upsert(
+        copy.activityLogs.map((l) => ({
+          id: l.id,
+          project_id: l.projectId,
+          actor_id: l.actorId,
+          actor_name: l.actorName,
+          kind: l.kind,
+          action: l.action,
+          object_label: l.objectLabel,
+          created_at: l.createdAt,
+        })),
+        { onConflict: 'id' }
+      )
+    );
+  }
+
+  if (copy.feedbacks.length > 0) {
+    ops.push(
+      admin.from('feedbacks').upsert(
+        copy.feedbacks.map((f) => ({
+          id: f.id,
+          code: f.code,
+          user_id: f.userId,
+          user_email: f.userEmail,
+          type: f.type,
+          body: f.body,
+          attachments: f.attachments,
+          created_at: f.createdAt,
+        })),
+        { onConflict: 'id' }
+      )
+    );
+  }
+
+  await Promise.all(ops);
+
+  // 4. Delete removed rows compared to previous snapshot
+  if (prevIds) {
+    const delOps: Array<PromiseLike<unknown>> = [];
+    const removedIds = (prev: Set<string>, curr: string[]) => {
+      const currSet = new Set(curr);
+      return [...prev].filter((id) => !currSet.has(id));
+    };
+
+    const delExpenses = removedIds(prevIds.expenses, copy.expenses.map((x) => x.id));
+    if (delExpenses.length > 0) delOps.push(admin.from('expenses').delete().in('id', delExpenses));
+
+    const delFund = removedIds(prevIds.fundTransactions, copy.fundTransactions.map((x) => x.id));
+    if (delFund.length > 0) delOps.push(admin.from('fund_transactions').delete().in('id', delFund));
+
+    const delNotif = removedIds(prevIds.notifications, copy.notifications.map((x) => x.id));
+    if (delNotif.length > 0) delOps.push(admin.from('notifications').delete().in('id', delNotif));
+
+    const delBackups = removedIds(prevIds.backups, copy.backups.map((x) => x.id));
+    if (delBackups.length > 0) delOps.push(admin.from('project_backups').delete().in('id', delBackups));
+
+    const delLogs = removedIds(prevIds.activityLogs, copy.activityLogs.map((x) => x.id));
+    if (delLogs.length > 0) delOps.push(admin.from('activity_logs').delete().in('id', delLogs));
+
+    const currSettleKeys = new Set(copy.settlementPayments.map((x) => `${x.projectId}::${x.memberId}`));
+    for (const k of prevIds.settlementPayments) {
+      if (!currSettleKeys.has(k)) {
+        const [pid, mid] = k.split('::');
+        delOps.push(
+          admin.from('settlement_payments').delete().eq('project_id', pid).eq('member_id', mid)
+        );
+      }
+    }
+
+    const delProjects = removedIds(prevIds.projects, Object.keys(copy.projects));
+    if (delProjects.length > 0) delOps.push(admin.from('projects').delete().in('id', delProjects));
+
+    await Promise.all(delOps);
+  }
+}
+
+let writeQueue: Promise<void> = Promise.resolve();
+let lastSyncedSnapshot: string | null = null;
+let lastSyncedIds: SnapshotIds | null = null;
+
+export function markSupabaseLoadedSnapshot(data: SplitFunDbData) {
+  lastSyncedSnapshot = JSON.stringify(data);
+  lastSyncedIds = captureSnapshotIds(data);
+}
+
+export function enqueueSupabaseSync(data: SplitFunDbData, env?: SupabaseEnvInput): Promise<void> {
   const snapshot = JSON.stringify(data);
   if (snapshot === lastSyncedSnapshot) return writeQueue;
   const copy = JSON.parse(snapshot) as SplitFunDbData;
 
   writeQueue = writeQueue
     .then(async () => {
-      const admin = getAdminClient();
-
-      // 1. Upsert profiles
-      const profileRows = Object.values(copy.users).map(profileToRow);
-      if (profileRows.length > 0) {
-        const { error } = await admin.from('profiles').upsert(profileRows, { onConflict: 'id' });
-        if (error) console.error('Supabase profiles upsert error:', error.message);
-      }
-
-      // 2. Upsert projects
-      const projectRows = Object.values(copy.projects).map(projectToRow);
-      if (projectRows.length > 0) {
-        const { error } = await admin.from('projects').upsert(projectRows, { onConflict: 'id' });
-        if (error) console.error('Supabase projects upsert error:', error.message);
-      }
-
-      // 3. Upsert child tables in parallel
-      const ops: Array<PromiseLike<unknown>> = [];
-
-      if (copy.members.length > 0) {
-        ops.push(
-          admin.from('project_members').upsert(
-            copy.members.map((m) => ({
-              project_id: m.projectId,
-              user_id: m.userId,
-              role: m.role,
-              status: m.status,
-              joined_at: m.joinedAt,
-              left_at: m.leftAt ?? null,
-            })),
-            { onConflict: 'project_id,user_id' }
-          )
-        );
-      }
-
-      if (copy.joinRequests.length > 0) {
-        ops.push(
-          admin.from('join_requests').upsert(
-            copy.joinRequests.map((jr) => ({
-              id: jr.id,
-              project_id: jr.projectId,
-              user_id: jr.userId,
-              status: jr.status,
-              reviewed_by: jr.reviewedBy ?? null,
-              created_at: jr.createdAt,
-            })),
-            { onConflict: 'id' }
-          )
-        );
-      }
-
-      if (copy.expenses.length > 0) {
-        ops.push(
-          admin.from('expenses').upsert(
-            copy.expenses.map((e) => ({
-              id: e.id,
-              project_id: e.projectId,
-              spent_on: e.spentOn,
-              title: e.title,
-              category: e.category,
-              amount_minor: e.amountMinor,
-              payer_id: e.payerId,
-              participant_ids: e.participantIds,
-              attachments: e.attachments,
-              created_by: e.createdBy,
-              locked_at: e.lockedAt,
-              client_request_id: e.clientRequestId,
-              created_at: e.createdAt,
-              updated_at: e.updatedAt,
-            })),
-            { onConflict: 'id' }
-          )
-        );
-      }
-
-      if (copy.fundTransactions.length > 0) {
-        ops.push(
-          admin.from('fund_transactions').upsert(
-            copy.fundTransactions.map((f) => ({
-              id: f.id,
-              project_id: f.projectId,
-              kind: f.kind,
-              member_id: f.memberId,
-              amount_minor: f.amountMinor,
-              note: f.note,
-              attachment_data_url: f.attachmentDataUrl ?? null,
-              client_request_id: f.clientRequestId,
-              created_by: f.createdBy,
-              created_at: f.createdAt,
-            })),
-            { onConflict: 'id' }
-          )
-        );
-      }
-
-      if (copy.settlementPayments.length > 0) {
-        ops.push(
-          admin.from('settlement_payments').upsert(
-            copy.settlementPayments.map((s) => ({
-              project_id: s.projectId,
-              member_id: s.memberId,
-              confirmed_by: s.confirmedBy,
-              confirmed_at: s.confirmedAt,
-              confirmed_net_minor: s.confirmedNetMinor,
-            })),
-            { onConflict: 'project_id,member_id' }
-          )
-        );
-      }
-
-      if (copy.handovers.length > 0) {
-        ops.push(
-          admin.from('treasurer_handovers').upsert(
-            copy.handovers.map((h) => ({
-              id: h.id,
-              project_id: h.projectId,
-              from_user_id: h.fromUserId,
-              to_user_id: h.toUserId,
-              reconciled_balance_minor: h.reconciledBalanceMinor,
-              reconciled_at: h.reconciledAt,
-              from_confirmed_at: h.fromConfirmedAt,
-              to_confirmed_at: h.toConfirmedAt,
-              expires_at: h.expiresAt,
-              status: h.status,
-              created_at: h.createdAt,
-            })),
-            { onConflict: 'id' }
-          )
-        );
-      }
-
-      if (copy.backups.length > 0) {
-        ops.push(
-          admin.from('project_backups').upsert(
-            copy.backups.map((b) => ({
-              id: b.id,
-              project_id: b.projectId,
-              created_by: b.createdBy,
-              label: b.label,
-              payload: b.payload,
-              created_at: b.createdAt,
-            })),
-            { onConflict: 'id' }
-          )
-        );
-      }
-
-      if (copy.reportLinks.length > 0) {
-        ops.push(
-          admin.from('report_links').upsert(
-            copy.reportLinks.map((rl) => ({
-              id: rl.id,
-              project_id: rl.projectId,
-              token: rl.token,
-              created_by: rl.createdBy,
-              revoked_at: rl.revokedAt,
-              created_at: rl.createdAt,
-            })),
-            { onConflict: 'id' }
-          )
-        );
-      }
-
-      if (copy.notifications.length > 0) {
-        ops.push(
-          admin.from('notifications').upsert(
-            copy.notifications.map((n) => ({
-              id: n.id,
-              user_id: n.userId,
-              project_id: n.projectId ?? null,
-              kind: n.kind,
-              title: n.title,
-              body: n.body,
-              target_screen: n.targetScreen ?? null,
-              created_at: n.createdAt,
-            })),
-            { onConflict: 'id' }
-          )
-        );
-      }
-
-      if (copy.activityLogs.length > 0) {
-        ops.push(
-          admin.from('activity_logs').upsert(
-            copy.activityLogs.map((l) => ({
-              id: l.id,
-              project_id: l.projectId,
-              actor_id: l.actorId,
-              actor_name: l.actorName,
-              kind: l.kind,
-              action: l.action,
-              object_label: l.objectLabel,
-              created_at: l.createdAt,
-            })),
-            { onConflict: 'id' }
-          )
-        );
-      }
-
-      if (copy.feedbacks.length > 0) {
-        ops.push(
-          admin.from('feedbacks').upsert(
-            copy.feedbacks.map((f) => ({
-              id: f.id,
-              code: f.code,
-              user_id: f.userId,
-              user_email: f.userEmail,
-              type: f.type,
-              body: f.body,
-              attachments: f.attachments,
-              created_at: f.createdAt,
-            })),
-            { onConflict: 'id' }
-          )
-        );
-      }
-
-      await Promise.all(ops);
-
-      // 4. Delete removed rows compared to previous snapshot
-      if (lastSyncedIds) {
-        const delOps: Array<PromiseLike<unknown>> = [];
-        const removedIds = (prev: Set<string>, curr: string[]) => {
-          const currSet = new Set(curr);
-          return [...prev].filter((id) => !currSet.has(id));
-        };
-
-        const delExpenses = removedIds(lastSyncedIds.expenses, copy.expenses.map((x) => x.id));
-        if (delExpenses.length > 0) delOps.push(admin.from('expenses').delete().in('id', delExpenses));
-
-        const delFund = removedIds(lastSyncedIds.fundTransactions, copy.fundTransactions.map((x) => x.id));
-        if (delFund.length > 0) delOps.push(admin.from('fund_transactions').delete().in('id', delFund));
-
-        const delNotif = removedIds(lastSyncedIds.notifications, copy.notifications.map((x) => x.id));
-        if (delNotif.length > 0) delOps.push(admin.from('notifications').delete().in('id', delNotif));
-
-        const delBackups = removedIds(lastSyncedIds.backups, copy.backups.map((x) => x.id));
-        if (delBackups.length > 0) delOps.push(admin.from('project_backups').delete().in('id', delBackups));
-
-        const delLogs = removedIds(lastSyncedIds.activityLogs, copy.activityLogs.map((x) => x.id));
-        if (delLogs.length > 0) delOps.push(admin.from('activity_logs').delete().in('id', delLogs));
-
-        const currSettleKeys = new Set(copy.settlementPayments.map((x) => `${x.projectId}::${x.memberId}`));
-        for (const k of lastSyncedIds.settlementPayments) {
-          if (!currSettleKeys.has(k)) {
-            const [pid, mid] = k.split('::');
-            delOps.push(
-              admin.from('settlement_payments').delete().eq('project_id', pid).eq('member_id', mid)
-            );
-          }
-        }
-
-        const delProjects = removedIds(lastSyncedIds.projects, Object.keys(copy.projects));
-        if (delProjects.length > 0) delOps.push(admin.from('projects').delete().in('id', delProjects));
-
-        await Promise.all(delOps);
-      }
-
+      await syncSupabaseSnapshot(copy, lastSyncedIds, env);
       markSupabaseLoadedSnapshot(copy);
     })
     .catch((err) => {

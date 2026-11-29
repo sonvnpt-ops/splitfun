@@ -225,14 +225,34 @@ export default function App() {
     }
   }, [screen, reportToken, user]);
 
-  // Real-time SSE listener with 400ms debounce (R-3.4)
+  // Real-time SSE listener with 400ms debounce (R-3.4) & serverless poll fallback
   useEffect(() => {
     if (!user || isOffline) return;
     const token = getSessionToken();
     if (!token) return;
 
-    const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+    let closed = false;
     let debounceTimer: number | null = null;
+    let pollTimer: number | null = null;
+    const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+
+    const triggerRefresh = () => {
+      if (closed) return;
+      loadProjects();
+      loadNotifications();
+      if (activeProjectId) {
+        loadProjectDetail(activeProjectId);
+      }
+    };
+
+    const startPolling = () => {
+      if (pollTimer !== null || closed) return;
+      pollTimer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          triggerRefresh();
+        }
+      }, 15_000);
+    };
 
     es.onmessage = (ev) => {
       try {
@@ -240,8 +260,16 @@ export default function App() {
           projectId?: string;
           scope?: string;
           actorId?: string;
+          mode?: string;
         };
-        if (msg.scope === 'connected' || msg.actorId === user.id) return;
+        if (msg.scope === 'connected') {
+          if (msg.mode === 'poll') {
+            es.close();
+            startPolling();
+          }
+          return;
+        }
+        if (msg.actorId === user.id) return;
         if (debounceTimer) window.clearTimeout(debounceTimer);
         debounceTimer = window.setTimeout(() => {
           loadProjects();
@@ -256,7 +284,9 @@ export default function App() {
     };
 
     return () => {
+      closed = true;
       if (debounceTimer) window.clearTimeout(debounceTimer);
+      if (pollTimer !== null) window.clearInterval(pollTimer);
       es.close();
     };
   }, [user, isOffline, activeProjectId, loadProjects, loadProjectDetail, loadNotifications]);
