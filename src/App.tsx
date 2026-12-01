@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { AppShell } from './components/AppShell';
 import { useEdgeSwipeBack } from './hooks/useEdgeSwipeBack';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -69,6 +69,10 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const intendedDeepLinkRef = useRef<{ type: 'join' | 'report'; token: string } | null>(null);
   const navHistoryRef = useRef<Array<{ screen: string; projectId: string | null }>>([]);
+  const historyEpochRef = useRef<number>(1);
+  const historySeqRef = useRef<number>(0);
+  const activeProjectIdRef = useRef<string | null>(null);
+  activeProjectIdRef.current = activeProjectId;
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -363,17 +367,129 @@ export default function App() {
     }
   };
 
-  const pushHistory = useCallback((currScreen: string, currProjectId: string | null) => {
-    const stack = navHistoryRef.current;
-    const last = stack[stack.length - 1];
-    if (!last || last.screen !== currScreen || last.projectId !== currProjectId) {
-      stack.push({ screen: currScreen, projectId: currProjectId });
-      if (stack.length > 30) stack.shift();
+  const pushHistory = useCallback(
+    (
+      currScreen: string,
+      currProjectId: string | null,
+      nextScreen: string,
+      nextProjectId: string | null,
+      nextSelectedExpenseId: string | null = null
+    ) => {
+      const stack = navHistoryRef.current;
+      const last = stack[stack.length - 1];
+      if (!last || last.screen !== currScreen || last.projectId !== currProjectId) {
+        stack.push({ screen: currScreen, projectId: currProjectId });
+        if (stack.length > 30) stack.shift();
+      }
+      try {
+        const nextSeq = historySeqRef.current + 1;
+        historySeqRef.current = nextSeq;
+        window.history.pushState(
+          {
+            sfApp: true,
+            sfEpoch: historyEpochRef.current,
+            sfSeq: nextSeq,
+            screen: nextScreen,
+            projectId: nextProjectId,
+            selectedExpenseId: nextSelectedExpenseId,
+          },
+          ''
+        );
+      } catch {
+        // ignore history push errors in restricted contexts
+      }
+    },
+    []
+  );
+
+  // Initialize root browser history state once authenticated and handle Android system Back / popstate
+  useEffect(() => {
+    if (!user) return;
+    try {
+      const cur = window.history.state as { sfApp?: boolean } | null;
+      if (!cur?.sfApp) {
+        window.history.replaceState(
+          {
+            sfApp: true,
+            sfEpoch: historyEpochRef.current,
+            sfSeq: 0,
+            screen,
+            projectId: activeProjectId,
+            selectedExpenseId,
+          },
+          ''
+        );
+      }
+    } catch {
+      // ignore
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+
+  useEffect(() => {
+    const handlePopState = (ev: PopStateEvent) => {
+      const st = ev.state as {
+        sfApp?: boolean;
+        sfEpoch?: number;
+        sfSeq?: number;
+        screen?: string;
+        projectId?: string | null;
+        selectedExpenseId?: string | null;
+      } | null;
+
+      if (!st?.sfApp) return;
+
+      if (st.sfEpoch !== historyEpochRef.current) {
+        if ((st.sfEpoch ?? 0) < historyEpochRef.current) {
+          setActiveProjectId(null);
+          setProjectDetail(null);
+          setSelectedExpenseId(null);
+          setEditingExpense(null);
+          setCloningExpense(null);
+          setScreen('plist');
+          window.scrollTo(0, 0);
+        }
+        return;
+      }
+
+      historySeqRef.current = st.sfSeq ?? 0;
+      setEditingExpense(null);
+      setCloningExpense(null);
+      setSelectedExpenseId(st.selectedExpenseId ?? null);
+      if ((st.projectId ?? null) !== activeProjectIdRef.current) {
+        setActiveProjectId(st.projectId ?? null);
+        if (!st.projectId) setProjectDetail(null);
+      }
+      setScreen(st.screen || 'plist');
+      if (navHistoryRef.current.length > 0) {
+        navHistoryRef.current.pop();
+      }
+      window.scrollTo(0, 0);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
   const exitProject = useCallback(() => {
     navHistoryRef.current = [];
+    historyEpochRef.current += 1;
+    historySeqRef.current = 0;
+    try {
+      window.history.replaceState(
+        {
+          sfApp: true,
+          sfEpoch: historyEpochRef.current,
+          sfSeq: 0,
+          screen: 'plist',
+          projectId: null,
+          selectedExpenseId: null,
+        },
+        ''
+      );
+    } catch {
+      // ignore
+    }
     setActiveProjectId(null);
     setProjectDetail(null);
     setSelectedExpenseId(null);
@@ -385,14 +501,14 @@ export default function App() {
 
   const navigate = (nextScreen: string) => {
     if (nextScreen === 'join-demo') {
-      pushHistory(screen, activeProjectId);
+      pushHistory(screen, activeProjectId, 'join', activeProjectId, null);
       setJoinToken('phuquoc-2027-invite');
       setScreen('join');
       window.scrollTo(0, 0);
       return;
     }
     if (nextScreen !== screen) {
-      pushHistory(screen, activeProjectId);
+      pushHistory(screen, activeProjectId, nextScreen, activeProjectId, null);
     }
     if (nextScreen === 'add') {
       setEditingExpense(null);
@@ -406,7 +522,7 @@ export default function App() {
   };
 
   const openProject = (pid: string) => {
-    pushHistory(screen, activeProjectId);
+    pushHistory(screen, activeProjectId, 'dash', pid, null);
     setActiveProjectId(pid);
     setSelectedExpenseId(null);
     setEditingExpense(null);
@@ -415,7 +531,7 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
-  const goBack = useCallback(() => {
+  const performInMemoryBack = useCallback(() => {
     if (screen === 'exp' && selectedExpenseId) {
       setSelectedExpenseId(null);
       window.scrollTo(0, 0);
@@ -465,6 +581,23 @@ export default function App() {
       exitProject();
     }
   }, [screen, selectedExpenseId, activeProjectId, editingExpense, exitProject]);
+
+  const goBack = useCallback(() => {
+    try {
+      const st = window.history.state as {
+        sfApp?: boolean;
+        sfEpoch?: number;
+        sfSeq?: number;
+      } | null;
+      if (st?.sfApp && st.sfEpoch === historyEpochRef.current && (st.sfSeq ?? 0) > 0) {
+        window.history.back();
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    performInMemoryBack();
+  }, [performInMemoryBack]);
 
   const canGoBack = Boolean(user && (selectedExpenseId !== null || screen !== 'plist'));
   const swipeVisual = useEdgeSwipeBack(canGoBack, goBack);
@@ -676,7 +809,7 @@ export default function App() {
             isOffline={isOffline}
             onNavigate={navigate}
             onOpenExpense={(expId) => {
-              pushHistory(screen, activeProjectId);
+              pushHistory(screen, activeProjectId, 'exp', activeProjectId, expId);
               setSelectedExpenseId(expId);
               setScreen('exp');
               window.scrollTo(0, 0);
@@ -691,19 +824,27 @@ export default function App() {
             detail={projectDetail}
             currentUserId={user.id}
             selectedExpenseId={selectedExpenseId}
-            onSelectExpense={setSelectedExpenseId}
+            onSelectExpense={(expId) => {
+              if (expId) {
+                pushHistory(screen, activeProjectId, 'exp', activeProjectId, expId);
+                setSelectedExpenseId(expId);
+                window.scrollTo(0, 0);
+              } else {
+                goBack();
+              }
+            }}
             locale={locale}
             isOffline={isOffline}
             onAddNew={() => navigate('add')}
             onEditExpense={(exp) => {
-              pushHistory(screen, activeProjectId);
+              pushHistory(screen, activeProjectId, 'add', activeProjectId, null);
               setEditingExpense(exp);
               setCloningExpense(null);
               setScreen('add');
               window.scrollTo(0, 0);
             }}
             onCloneExpense={(exp) => {
-              pushHistory(screen, activeProjectId);
+              pushHistory(screen, activeProjectId, 'add', activeProjectId, null);
               setEditingExpense(null);
               setCloningExpense(exp);
               setScreen('add');
@@ -722,7 +863,7 @@ export default function App() {
             cloningExpense={cloningExpense}
             locale={locale}
             isOffline={isOffline}
-            onCancel={() => navigate(editingExpense ? 'exp' : 'dash')}
+            onCancel={goBack}
             onSaved={() => {
               setEditingExpense(null);
               setCloningExpense(null);
@@ -769,10 +910,8 @@ export default function App() {
             isOffline={isOffline}
             onRefresh={refreshAll}
             onLeftProject={() => {
-              setActiveProjectId(null);
-              setProjectDetail(null);
               loadProjects();
-              navigate('plist');
+              exitProject();
             }}
             onToast={showToast}
           />
@@ -835,20 +974,30 @@ export default function App() {
       {swipeVisual.active && (
         <div
           aria-hidden="true"
-          className="fixed left-0 z-50 pointer-events-none"
+          className={`fixed ${swipeVisual.side === 'left' ? 'left-0' : 'right-0'} z-50 pointer-events-none`}
           style={{
             top: `${Math.max(72, Math.min(window.innerHeight - 72, swipeVisual.y || window.innerHeight / 2))}px`,
-            transform: `translate(${Math.round(swipeVisual.progress * 18)}px, -50%)`,
+            transform: `translate(${
+              swipeVisual.side === 'left'
+                ? Math.round(swipeVisual.progress * 18)
+                : -Math.round(swipeVisual.progress * 18)
+            }px, -50%)`,
           }}
         >
           <div
-            className={`w-10 h-11 rounded-r-full shadow-lg flex items-center justify-center border border-l-0 transition-colors ${
+            className={`w-10 h-11 ${
+              swipeVisual.side === 'left' ? 'rounded-r-full border-l-0' : 'rounded-l-full border-r-0'
+            } shadow-lg flex items-center justify-center border transition-colors ${
               swipeVisual.ready
                 ? 'bg-[var(--sf-primary)] text-[var(--sf-on-primary)] border-[var(--sf-primary)]'
                 : 'bg-[var(--sf-surface)] text-[var(--sf-ink)] border-[var(--sf-border)]'
             }`}
           >
-            <ChevronLeft className="w-5 h-5" />
+            {swipeVisual.side === 'left' ? (
+              <ChevronLeft className="w-5 h-5" />
+            ) : (
+              <ChevronRight className="w-5 h-5" />
+            )}
           </div>
         </div>
       )}

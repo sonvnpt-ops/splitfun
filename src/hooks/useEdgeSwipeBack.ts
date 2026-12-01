@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 
-interface SwipeVisualState {
+export interface SwipeVisualState {
   active: boolean;
+  side: 'left' | 'right';
   progress: number;
   ready: boolean;
   y: number;
 }
 
-const EDGE_ZONE_PX = 28;
-const COMMIT_DISTANCE_PX = 64;
+const EDGE_ZONE_PX = 52;
+const COMMIT_DISTANCE_PX = 60;
 const MAX_VISUAL_DISTANCE_PX = 96;
 
 export function useEdgeSwipeBack(enabled: boolean, onBack: () => void): SwipeVisualState {
   const [visual, setVisual] = useState<SwipeVisualState>({
     active: false,
+    side: 'left',
     progress: 0,
     ready: false,
     y: 0,
@@ -27,32 +29,45 @@ export function useEdgeSwipeBack(enabled: boolean, onBack: () => void): SwipeVis
   useEffect(() => {
     let tracking = false;
     let lockedHorizontal = false;
+    let side: 'left' | 'right' = 'left';
     let startX = 0;
     let startY = 0;
-    let lastDx = 0;
+    let lastInwardDx = 0;
 
     const reset = () => {
       tracking = false;
       lockedHorizontal = false;
-      lastDx = 0;
-      setVisual({ active: false, progress: 0, ready: false, y: 0 });
+      lastInwardDx = 0;
+      setVisual((prev) =>
+        prev.active
+          ? { active: false, side: prev.side, progress: 0, ready: false, y: 0 }
+          : prev
+      );
     };
 
     const handleTouchStart = (e: TouchEvent) => {
       if (!enabledRef.current || e.touches.length !== 1) return;
       const touch = e.touches[0];
-      if (touch.clientX > EDGE_ZONE_PX) return;
+      const vw = window.innerWidth || document.documentElement.clientWidth || 0;
 
-      // Do not intercept while a modal dialog is open or on explicitly excluded elements
+      const nearLeft = touch.clientX <= EDGE_ZONE_PX;
+      const nearRight = vw > 0 && touch.clientX >= vw - EDGE_ZONE_PX;
+      if (!nearLeft && !nearRight) return;
+
       if (document.querySelector('[role="dialog"]')) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-no-swipe]')) return;
+      const scrollParent = target?.closest('.overflow-x-auto') as HTMLElement | null;
+      if (scrollParent && scrollParent.scrollWidth > scrollParent.clientWidth + 4) {
+        return;
+      }
 
       tracking = true;
       lockedHorizontal = false;
+      side = nearLeft ? 'left' : 'right';
       startX = touch.clientX;
       startY = touch.clientY;
-      lastDx = 0;
+      lastInwardDx = 0;
     };
 
     const handleTouchMove = (e: TouchEvent) => {
@@ -61,36 +76,37 @@ export function useEdgeSwipeBack(enabled: boolean, onBack: () => void): SwipeVis
         return;
       }
       const touch = e.touches[0];
-      const dx = touch.clientX - startX;
+      const rawDx = touch.clientX - startX;
+      const inwardDx = side === 'left' ? rawDx : -rawDx;
       const dy = touch.clientY - startY;
 
       if (!lockedHorizontal) {
-        if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) {
+        if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(rawDx)) {
           reset();
           return;
         }
-        if (dx > 12 && dx > Math.abs(dy) * 1.4) {
+        if (inwardDx > 12 && inwardDx > Math.abs(dy) * 1.35) {
           lockedHorizontal = true;
         } else {
           return;
         }
       }
 
-      if (dx <= 0) {
-        lastDx = 0;
-        setVisual({ active: false, progress: 0, ready: false, y: startY });
+      if (inwardDx <= 0) {
+        lastInwardDx = 0;
+        setVisual({ active: false, side, progress: 0, ready: false, y: startY });
         return;
       }
 
-      lastDx = dx;
-      const progress = Math.min(1, dx / MAX_VISUAL_DISTANCE_PX);
-      const ready = dx >= COMMIT_DISTANCE_PX;
-      setVisual({ active: true, progress, ready, y: startY });
+      lastInwardDx = inwardDx;
+      const progress = Math.min(1, inwardDx / MAX_VISUAL_DISTANCE_PX);
+      const ready = inwardDx >= COMMIT_DISTANCE_PX;
+      setVisual({ active: true, side, progress, ready, y: startY });
     };
 
     const handleTouchEnd = () => {
       if (!tracking) return;
-      const shouldGoBack = lockedHorizontal && lastDx >= COMMIT_DISTANCE_PX;
+      const shouldGoBack = lockedHorizontal && lastInwardDx >= COMMIT_DISTANCE_PX;
       reset();
       if (shouldGoBack) {
         try {
