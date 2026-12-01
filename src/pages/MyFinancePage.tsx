@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { formatDate, formatMoney, formatSignedMoney } from '../lib/format';
+import { computeExpenseParticipantShares } from '../shared/finance';
 import type { Locale, ProjectDetailDTO } from '../shared/types';
 
 interface MyFinancePageProps {
@@ -27,20 +28,20 @@ export const MyFinancePage: React.FC<MyFinancePageProps> = ({
   const byCategory = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of myParticipantExpenses) {
-      const share = e.amountMinor / e.participantIds.length;
+      const share = computeExpenseParticipantShares(e).sharesByUserId[currentUserId] ?? 0;
       map.set(e.category, (map.get(e.category) ?? 0) + share);
     }
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
-  }, [myParticipantExpenses]);
+  }, [myParticipantExpenses, currentUserId]);
 
   const byDate = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of myParticipantExpenses) {
-      const share = e.amountMinor / e.participantIds.length;
+      const share = computeExpenseParticipantShares(e).sharesByUserId[currentUserId] ?? 0;
       map.set(e.spentOn, (map.get(e.spentOn) ?? 0) + share);
     }
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [myParticipantExpenses]);
+  }, [myParticipantExpenses, currentUserId]);
 
   if (detail.myRole === 'admin' && !detail.isTreasurer) {
     return (

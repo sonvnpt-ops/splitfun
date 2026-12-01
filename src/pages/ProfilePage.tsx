@@ -7,6 +7,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Modal } from '../components/Modal';
+import { UserAvatar } from '../components/UserAvatar';
 import { api } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { processImageFile } from '../lib/imageUtils';
@@ -111,9 +112,12 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
       {/* Account Info */}
       <section className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-5 flex items-center gap-4">
-        <div className="w-12 h-12 rounded-full bg-[var(--sf-primary-soft)] text-[var(--sf-primary)] font-display text-lg font-bold flex items-center justify-center shrink-0">
-          {user.displayName.charAt(0).toUpperCase()}
-        </div>
+        <UserAvatar
+          name={user.displayName}
+          avatarUrl={user.avatarUrl}
+          sizeClass="w-12 h-12"
+          textClass="text-lg"
+        />
         <div className="min-w-0">
           <div className="font-bold text-[var(--sf-ink)]">{user.displayName}</div>
           <div className="text-sm text-[var(--sf-muted)] truncate">

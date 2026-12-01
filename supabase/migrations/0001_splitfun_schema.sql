@@ -53,11 +53,15 @@ begin
     resolved_name,
     coalesce(new.email, ''),
     norm_provider,
-    new.raw_user_meta_data ->> 'avatar_url'
+    coalesce(
+      nullif(trim(new.raw_user_meta_data ->> 'avatar_url'), ''),
+      nullif(trim(new.raw_user_meta_data ->> 'picture'), '')
+    )
   )
   on conflict (id) do update
     set email = excluded.email,
-        display_name = coalesce(nullif(public.profiles.display_name, ''), excluded.display_name);
+        display_name = coalesce(nullif(public.profiles.display_name, ''), excluded.display_name),
+        avatar_url = coalesce(nullif(public.profiles.avatar_url, ''), excluded.avatar_url);
 
   return new;
 end;
@@ -120,6 +124,7 @@ create table if not exists public.expenses (
   amount_minor bigint not null check (amount_minor > 0),
   payer_id uuid not null references public.profiles(id),
   participant_ids jsonb not null default '[]'::jsonb,
+  companion_counts jsonb not null default '{}'::jsonb,
   attachments jsonb not null default '[]'::jsonb,
   created_by uuid not null references public.profiles(id),
   locked_at timestamptz,
@@ -311,9 +316,17 @@ select
       then (u.raw_app_meta_data ->> 'provider')
     else 'email'
   end,
-  u.raw_user_meta_data ->> 'avatar_url'
+  coalesce(
+    nullif(trim(u.raw_user_meta_data ->> 'avatar_url'), ''),
+    nullif(trim(u.raw_user_meta_data ->> 'picture'), '')
+  )
 from auth.users u
-on conflict (id) do nothing;
+on conflict (id) do update
+  set avatar_url = coalesce(nullif(public.profiles.avatar_url, ''), excluded.avatar_url);
+
+-- Idempotent incremental column additions for existing deployments
+alter table public.expenses
+  add column if not exists companion_counts jsonb not null default '{}'::jsonb;
 
 -- Explicit schema & table grants for Supabase service_role and authenticated roles
 grant usage on schema public to postgres, anon, authenticated, service_role;

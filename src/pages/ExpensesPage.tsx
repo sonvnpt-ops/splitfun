@@ -14,6 +14,7 @@ import { ImageViewerModal } from '../components/ImageViewerModal';
 import { Modal } from '../components/Modal';
 import { api } from '../lib/api';
 import { formatDate, formatDateTime, formatMoney } from '../lib/format';
+import { computeExpenseParticipantShares } from '../shared/finance';
 import type { Expense, Locale, ProjectDetailDTO } from '../shared/types';
 
 interface ExpensesPageProps {
@@ -130,10 +131,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
       project.status !== 'ended' &&
       !selected.lockedAt &&
       (isTreasurer || selected.createdBy === currentUserId);
-    const perPerson =
-      selected.participantIds.length > 0
-        ? selected.amountMinor / selected.participantIds.length
-        : 0;
+    const shareInfo = computeExpenseParticipantShares(selected);
 
     return (
       <div className="space-y-5 max-w-2xl">
@@ -200,32 +198,51 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
             )}
 
           <div className="border-t border-dashed border-[var(--sf-border)] pt-4 space-y-2">
-            <div className="flex items-center justify-between text-sm">
+            <div className="flex items-center justify-between gap-2 text-sm">
               <h2 className="font-semibold text-[var(--sf-ink)]">
-                {isEn
+                {shareInfo.totalCompanions > 0
+                  ? isEn
+                    ? `Split across ${shareInfo.totalUnits} shares (${selected.participantIds.length} + ${shareInfo.totalCompanions} companions)`
+                    : `Người chịu chi (${selected.participantIds.length} + ${shareInfo.totalCompanions} đi kèm)`
+                  : isEn
                   ? `Split equally (${selected.participantIds.length})`
                   : `Người chịu chi (${selected.participantIds.length})`}
               </h2>
               <span className="text-xs text-[var(--sf-muted)]">
-                {isEn ? 'Exact split rounded on settlement' : 'Giữ thập phân khi tính nội bộ'}
+                {shareInfo.totalCompanions > 0
+                  ? `${formatMoney(shareInfo.unitShare, project.currency, locale)}${isEn ? ' / person' : ' / người'}`
+                  : isEn
+                  ? 'Exact split rounded on settlement'
+                  : 'Giữ thập phân khi tính nội bộ'}
               </span>
             </div>
             <div className="divide-y divide-[var(--sf-border)]">
-              {selected.participantIds.map((pid) => (
-                <div key={pid} className="py-2 flex items-center justify-between text-sm">
-                  <span className="text-[var(--sf-ink)]">
-                    {getMemberName(pid)}
-                    {pid === selected.payerId
-                      ? isEn
-                        ? ' (payer)'
-                        : ' (người trả)'
-                      : ''}
-                  </span>
-                  <span className="num text-[var(--sf-ink)]">
-                    {formatMoney(perPerson, project.currency, locale)}
-                  </span>
-                </div>
-              ))}
+              {selected.participantIds.map((pid) => {
+                const comp = selected.companionCounts?.[pid] ?? 0;
+                const owed = shareInfo.sharesByUserId[pid] ?? 0;
+                return (
+                  <div key={pid} className="py-2 flex items-center justify-between gap-2 text-sm">
+                    <span className="text-[var(--sf-ink)]">
+                      {getMemberName(pid)}
+                      {pid === selected.payerId
+                        ? isEn
+                          ? ' (payer)'
+                          : ' (người trả)'
+                        : ''}
+                      {comp > 0 && (
+                        <span className="text-xs text-[var(--sf-muted)] ml-1.5">
+                          {isEn
+                            ? `(+${comp} companion${comp > 1 ? 's' : ''} · ${1 + comp} shares)`
+                            : `(+${comp} người đi kèm · ${1 + comp} phần)`}
+                        </span>
+                      )}
+                    </span>
+                    <span className="num text-[var(--sf-ink)] font-medium shrink-0">
+                      {formatMoney(owed, project.currency, locale)}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -471,34 +488,41 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
             {isEn ? 'No matching expenses found.' : 'Chưa có khoản chi phù hợp.'}
           </div>
         ) : (
-          filtered.map((exp) => (
-            <button
-              key={exp.id}
-              type="button"
-              onClick={() => onSelectExpense(exp.id)}
-              className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--sf-surface-subtle)] transition-colors min-h-[60px]"
-            >
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-sm text-[var(--sf-ink)] truncate">
-                    {exp.title}
-                  </span>
-                  {exp.lockedAt && <Lock className="w-3.5 h-3.5 text-[var(--sf-muted)] shrink-0" />}
-                  {exp.attachments.length > 0 && (
-                    <ImageIcon className="w-3.5 h-3.5 text-[var(--sf-muted)] shrink-0" />
-                  )}
+          filtered.map((exp) => {
+            const { totalCompanions } = computeExpenseParticipantShares(exp);
+            return (
+              <button
+                key={exp.id}
+                type="button"
+                onClick={() => onSelectExpense(exp.id)}
+                className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--sf-surface-subtle)] transition-colors min-h-[60px]"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-sm text-[var(--sf-ink)] truncate">
+                      {exp.title}
+                    </span>
+                    {exp.lockedAt && <Lock className="w-3.5 h-3.5 text-[var(--sf-muted)] shrink-0" />}
+                    {exp.attachments.length > 0 && (
+                      <ImageIcon className="w-3.5 h-3.5 text-[var(--sf-muted)] shrink-0" />
+                    )}
+                  </div>
+                  <div className="text-xs text-[var(--sf-muted)] truncate">
+                    {exp.category} · {getMemberName(exp.payerId)} {isEn ? 'paid' : 'trả'} ·{' '}
+                    {totalCompanions > 0
+                      ? isEn
+                        ? `${exp.participantIds.length} + ${totalCompanions} comp.`
+                        : `${exp.participantIds.length} + ${totalCompanions} đi kèm`
+                      : `${exp.participantIds.length} ${isEn ? 'split' : 'người'}`}{' '}
+                    · {formatDate(exp.spentOn, locale)}
+                  </div>
                 </div>
-                <div className="text-xs text-[var(--sf-muted)] truncate">
-                  {exp.category} · {getMemberName(exp.payerId)} {isEn ? 'paid' : 'trả'} ·{' '}
-                  {exp.participantIds.length} {isEn ? 'split' : 'người'} ·{' '}
-                  {formatDate(exp.spentOn, locale)}
-                </div>
-              </div>
-              <span className="num text-sm font-semibold text-[var(--sf-ink)] shrink-0">
-                {formatMoney(exp.amountMinor, project.currency, locale)}
-              </span>
-            </button>
-          ))
+                <span className="num text-sm font-semibold text-[var(--sf-ink)] shrink-0">
+                  {formatMoney(exp.amountMinor, project.currency, locale)}
+                </span>
+              </button>
+            );
+          })
         )}
       </div>
     </div>

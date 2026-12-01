@@ -16,6 +16,60 @@ function roundHalfAwayFromZero(val: number): number {
   return Math.sign(val) * Math.round(Math.abs(val));
 }
 
+export function normalizeCompanionCounts(
+  participantIds: string[],
+  raw?: Record<string, unknown> | null
+): Record<string, number> {
+  if (!raw || typeof raw !== 'object') return {};
+  const allowed = new Set(participantIds);
+  const out: Record<string, number> = {};
+  for (const [uid, val] of Object.entries(raw)) {
+    if (!allowed.has(uid)) continue;
+    const n = typeof val === 'number' ? val : Number(val);
+    if (Number.isFinite(n) && n >= 1) {
+      out[uid] = Math.floor(n);
+    }
+  }
+  return out;
+}
+
+export function computeExpenseParticipantShares(
+  exp: Pick<Expense, 'amountMinor' | 'participantIds' | 'companionCounts'>
+): {
+  totalUnits: number;
+  totalCompanions: number;
+  unitShare: number;
+  unitsByUserId: Record<string, number>;
+  sharesByUserId: Record<string, number>;
+} {
+  const unitsByUserId: Record<string, number> = {};
+  const sharesByUserId: Record<string, number> = {};
+  let totalUnits = 0;
+  let totalCompanions = 0;
+
+  for (const pid of exp.participantIds) {
+    const rawComp = exp.companionCounts?.[pid] ?? 0;
+    const comp = Number.isFinite(rawComp) && rawComp > 0 ? Math.floor(rawComp) : 0;
+    const units = 1 + comp;
+    unitsByUserId[pid] = units;
+    totalUnits += units;
+    totalCompanions += comp;
+  }
+
+  const unitShare = totalUnits > 0 ? exp.amountMinor / totalUnits : 0;
+  for (const pid of exp.participantIds) {
+    sharesByUserId[pid] = unitShare * (unitsByUserId[pid] ?? 1);
+  }
+
+  return {
+    totalUnits,
+    totalCompanions,
+    unitShare,
+    unitsByUserId,
+    sharesByUserId,
+  };
+}
+
 export function computeProjectFinances(params: {
   project: Project;
   members: ProjectMember[];
@@ -63,12 +117,10 @@ export function computeProjectFinances(params: {
     catMap.set(exp.category, (catMap.get(exp.category) ?? 0) + exp.amountMinor);
     paidMap.set(exp.payerId, (paidMap.get(exp.payerId) ?? 0) + exp.amountMinor);
 
-    const count = exp.participantIds.length;
-    if (count > 0) {
-      const share = exp.amountMinor / count;
-      for (const pid of exp.participantIds) {
-        owedMap.set(pid, (owedMap.get(pid) ?? 0) + share);
-      }
+    const { sharesByUserId } = computeExpenseParticipantShares(exp);
+    for (const pid of exp.participantIds) {
+      const share = sharesByUserId[pid] ?? 0;
+      owedMap.set(pid, (owedMap.get(pid) ?? 0) + share);
     }
   }
 
@@ -212,6 +264,7 @@ export function computeProjectFinances(params: {
     balances.push({
       userId: rb.uid,
       displayName,
+      avatarUrl: user?.deletedAt ? null : user?.avatarUrl ?? null,
       role,
       isActive,
       isTreasurer: rb.isTreasurer,

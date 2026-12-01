@@ -1,5 +1,5 @@
 import { Hono, type Context, type Next } from 'hono';
-import { computeProjectFinances } from '../shared/finance';
+import { computeProjectFinances, normalizeCompanionCounts } from '../shared/finance';
 import {
   exchangeSupabaseOAuth,
   getSupabaseEnabledProviders,
@@ -255,11 +255,15 @@ function buildProjectDetail(db: DatabaseSchema, projectId: string, viewerId: str
     isActiveMember && (isOwner || viewerMembership.role === 'admin')
       ? db.joinRequests
           .filter((jr) => jr.projectId === projectId && jr.status === 'pending')
-          .map((jr) => ({
-            ...jr,
-            displayName: db.users[jr.userId]?.displayName ?? 'Thành viên',
-            email: db.users[jr.userId]?.email ?? '',
-          }))
+          .map((jr) => {
+            const u = db.users[jr.userId];
+            return {
+              ...jr,
+              displayName: u?.deletedAt ? 'Thành viên đã xóa tài khoản' : u?.displayName ?? 'Thành viên',
+              email: u?.deletedAt ? '' : u?.email ?? '',
+              avatarUrl: u?.deletedAt ? null : u?.avatarUrl ?? null,
+            };
+          })
       : [];
 
   const visibleReportLinks =
@@ -273,6 +277,7 @@ function buildProjectDetail(db: DatabaseSchema, projectId: string, viewerId: str
       ...m,
       displayName: u?.deletedAt ? 'Thành viên đã xóa tài khoản' : u?.displayName ?? 'Thành viên',
       email: u?.deletedAt ? '' : u?.email ?? '',
+      avatarUrl: u?.deletedAt ? null : u?.avatarUrl ?? null,
       hasQr: Boolean(u?.qrDataUrl),
       qrUpdatedAt: u?.qrUpdatedAt ?? null,
       deletedAt: u?.deletedAt ?? null,
@@ -326,6 +331,16 @@ export async function resolveAuthUserFromToken(
 type AppEnv = { Bindings: ApiHostBindings; Variables: AppVariables };
 
 export const apiApp = new Hono<AppEnv>();
+
+apiApp.onError((err, c) => {
+  console.error('API unhandled error:', err);
+  return jsonError(
+    c,
+    500,
+    'INVALID_INPUT',
+    err instanceof Error ? err.message : 'Đã có lỗi xảy ra trên máy chủ'
+  );
+});
 
 async function requireAuthMiddleware<P extends string>(
   c: Context<AppEnv, P>,
@@ -1552,11 +1567,20 @@ apiApp.post('/api/projects/:id/expenses', requireAuthMiddleware, async (c) => {
     return jsonError(c, 400, 'PROJECT_ENDED', 'Dự án đã kết thúc, không thể thêm khoản chi');
   }
 
-  const { spentOn, title, category, amountMinor, payerId, participantIds, attachments, clientRequestId } =
-    (await c.req.json()) as Omit<
-      Expense,
-      'id' | 'projectId' | 'createdBy' | 'lockedAt' | 'createdAt' | 'updatedAt'
-    >;
+  const {
+    spentOn,
+    title,
+    category,
+    amountMinor,
+    payerId,
+    participantIds,
+    companionCounts,
+    attachments,
+    clientRequestId,
+  } = (await c.req.json()) as Omit<
+    Expense,
+    'id' | 'projectId' | 'createdBy' | 'lockedAt' | 'createdAt' | 'updatedAt'
+  >;
 
   if (clientRequestId) {
     const existing = db.expenses.find(
@@ -1592,6 +1616,19 @@ apiApp.post('/api/projects/:id/expenses', requireAuthMiddleware, async (c) => {
   if (attachments && attachments.length > 3) {
     return jsonError(c, 400, 'ATTACHMENT_LIMIT', 'Tối đa 3 ảnh chứng từ cho mỗi khoản chi');
   }
+  if (companionCounts !== undefined && companionCounts !== null) {
+    if (typeof companionCounts !== 'object' || Array.isArray(companionCounts)) {
+      return jsonError(c, 400, 'INVALID_INPUT', 'Số người đi kèm không hợp lệ');
+    }
+    for (const val of Object.values(companionCounts)) {
+      if (typeof val !== 'number' || !Number.isInteger(val) || val < 0) {
+        return jsonError(c, 400, 'INVALID_INPUT', 'Số người đi kèm phải là số nguyên không âm');
+      }
+    }
+  }
+
+  const dedupedParticipants = Array.from(new Set(participantIds));
+  const normalizedCompanions = normalizeCompanionCounts(dedupedParticipants, companionCounts);
 
   const now = new Date().toISOString();
   const exp: Expense = {
@@ -1602,7 +1639,8 @@ apiApp.post('/api/projects/:id/expenses', requireAuthMiddleware, async (c) => {
     category: category || project.categories[0] || 'Chi phí khác',
     amountMinor: Math.round(amountMinor),
     payerId,
-    participantIds: Array.from(new Set(participantIds)),
+    participantIds: dedupedParticipants,
+    ...(Object.keys(normalizedCompanions).length > 0 ? { companionCounts: normalizedCompanions } : {}),
     attachments: attachments ?? [],
     createdBy: user.id,
     lockedAt: null,
@@ -1655,7 +1693,7 @@ apiApp.put('/api/projects/:id/expenses/:expId', requireAuthMiddleware, async (c)
     return jsonError(c, 400, 'EXPENSE_LOCKED', 'Khoản chi đã khóa, cần Chủ dự án mở khóa trước');
   }
 
-  const { spentOn, title, category, amountMinor, payerId, participantIds, attachments } =
+  const { spentOn, title, category, amountMinor, payerId, participantIds, companionCounts, attachments } =
     (await c.req.json()) as {
       spentOn?: string;
       title: string;
@@ -1663,6 +1701,7 @@ apiApp.put('/api/projects/:id/expenses/:expId', requireAuthMiddleware, async (c)
       amountMinor: number;
       payerId: string;
       participantIds: string[];
+      companionCounts?: Record<string, number>;
       attachments?: Expense['attachments'];
     };
   if (!title?.trim()) return jsonError(c, 400, 'INVALID_INPUT', 'Nhập nội dung khoản chi');
@@ -1699,13 +1738,31 @@ apiApp.put('/api/projects/:id/expenses/:expId', requireAuthMiddleware, async (c)
   if (attachments && attachments.length > 3) {
     return jsonError(c, 400, 'ATTACHMENT_LIMIT', 'Tối đa 3 ảnh chứng từ');
   }
+  if (companionCounts !== undefined && companionCounts !== null) {
+    if (typeof companionCounts !== 'object' || Array.isArray(companionCounts)) {
+      return jsonError(c, 400, 'INVALID_INPUT', 'Số người đi kèm không hợp lệ');
+    }
+    for (const val of Object.values(companionCounts)) {
+      if (typeof val !== 'number' || !Number.isInteger(val) || val < 0) {
+        return jsonError(c, 400, 'INVALID_INPUT', 'Số người đi kèm phải là số nguyên không âm');
+      }
+    }
+  }
+
+  const dedupedParticipants = Array.from(new Set(participantIds));
+  const normalizedCompanions = normalizeCompanionCounts(dedupedParticipants, companionCounts);
 
   exp.spentOn = spentOn || exp.spentOn;
   exp.title = title.trim();
   exp.category = category || exp.category;
   exp.amountMinor = Math.round(amountMinor);
   exp.payerId = payerId;
-  exp.participantIds = Array.from(new Set(participantIds));
+  exp.participantIds = dedupedParticipants;
+  if (Object.keys(normalizedCompanions).length > 0) {
+    exp.companionCounts = normalizedCompanions;
+  } else {
+    delete exp.companionCounts;
+  }
   if (attachments !== undefined) exp.attachments = attachments;
   exp.updatedAt = new Date().toISOString();
   project.updatedAt = exp.updatedAt;

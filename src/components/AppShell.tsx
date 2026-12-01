@@ -21,6 +21,7 @@ import {
 import { t } from '../lib/i18n';
 import type { Locale, UserProfile } from '../shared/types';
 import { PWAInstallButton } from './PWAInstallButton';
+import { UserAvatar } from './UserAvatar';
 
 interface AppShellProps {
   user: UserProfile;
@@ -31,6 +32,7 @@ interface AppShellProps {
   hasActiveProject: boolean;
   canAddExpense: boolean;
   onNavigate: (screen: string) => void;
+  onExitProject: () => void;
   children: React.ReactNode;
 }
 
@@ -43,6 +45,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   hasActiveProject,
   canAddExpense,
   onNavigate,
+  onExitProject,
   children,
 }) => {
   const dict = t(locale);
@@ -113,7 +116,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       <aside className="hidden lg:flex flex-col w-64 shrink-0 border-r border-[var(--sf-border)] bg-[var(--sf-surface)] sticky top-0 h-screen overflow-y-auto px-4 py-6">
         <button
           type="button"
-          onClick={() => onNavigate('plist')}
+          onClick={onExitProject}
           className="text-left px-3 pb-5 font-display text-xl font-bold tracking-tight text-[var(--sf-ink)] whitespace-nowrap shrink-0"
         >
           <span className="text-[var(--sf-primary)]">Split</span>
@@ -208,7 +211,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              onClick={() => onNavigate('plist')}
+              onClick={onExitProject}
               className="lg:hidden font-display text-base font-bold text-[var(--sf-ink)] whitespace-nowrap shrink-0"
             >
               <span className="text-[var(--sf-primary)]">Split</span>
@@ -294,9 +297,13 @@ export const AppShell: React.FC<AppShellProps> = ({
               aria-label={dict.nav.prof}
               className="min-h-[40px] px-2.5 rounded-xl border border-[var(--sf-border)] text-xs font-semibold text-[var(--sf-ink)] hover:bg-[var(--sf-surface-subtle)] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <span className="w-5 h-5 rounded-full bg-[var(--sf-fun-soft)] text-[var(--sf-fun)] flex items-center justify-center font-bold">
-                {user.displayName.charAt(0).toUpperCase()}
-              </span>
+              <UserAvatar
+                name={user.displayName}
+                avatarUrl={user.avatarUrl}
+                sizeClass="w-5 h-5"
+                textClass="text-[11px]"
+                toneClass="bg-[var(--sf-fun-soft)] text-[var(--sf-fun)]"
+              />
               <span className="hidden sm:inline">{user.displayName}</span>
             </button>
           </div>

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { PersonalQrModal } from '../components/QrCodeSvg';
+import { UserAvatar } from '../components/UserAvatar';
 import { api } from '../lib/api';
 import { formatMoney, formatSignedMoney } from '../lib/format';
 import type { Locale, MemberBalance, ProjectDetailDTO } from '../shared/types';
@@ -213,12 +214,7 @@ export const SettlementPage: React.FC<SettlementPageProps> = ({
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    aria-hidden="true"
-                    className="w-10 h-10 rounded-full bg-[var(--sf-primary-soft)] text-[var(--sf-primary)] font-display font-bold flex items-center justify-center shrink-0"
-                  >
-                    {b.displayName.charAt(0).toUpperCase()}
-                  </div>
+                  <UserAvatar name={b.displayName} avatarUrl={b.avatarUrl} />
                   <div className="min-w-0">
                     <div className="font-semibold text-[var(--sf-ink)] truncate">
                       {b.displayName}

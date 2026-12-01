@@ -11,6 +11,7 @@ import { CategoryBreakdownChart, PaidVsOwedBars } from '../components/Charts';
 import { Modal } from '../components/Modal';
 import { api } from '../lib/api';
 import { formatDate, formatMoney } from '../lib/format';
+import { computeExpenseParticipantShares } from '../shared/finance';
 import type { Locale, ProjectDetailDTO, ProjectStatus } from '../shared/types';
 
 interface DashboardPageProps {
@@ -457,6 +458,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 {recentExpenses.map((exp) => {
                   const payer =
                     detail.members.find((m) => m.userId === exp.payerId)?.displayName ?? '—';
+                  const { totalCompanions } = computeExpenseParticipantShares(exp);
                   return (
                     <button
                       key={exp.id}
@@ -470,8 +472,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         </div>
                         <div className="text-xs text-[var(--sf-muted)] truncate">
                           {exp.category} · {payer} {isEn ? 'paid' : 'trả'} ·{' '}
-                          {exp.participantIds.length} {isEn ? 'split' : 'người chịu'} ·{' '}
-                          {formatDate(exp.spentOn, locale)}
+                          {totalCompanions > 0
+                            ? isEn
+                              ? `${exp.participantIds.length} + ${totalCompanions} comp.`
+                              : `${exp.participantIds.length} + ${totalCompanions} đi kèm`
+                            : `${exp.participantIds.length} ${isEn ? 'split' : 'người chịu'}`}{' '}
+                          · {formatDate(exp.spentOn, locale)}
                         </div>
                       </div>
                       <span className="num text-sm font-semibold text-[var(--sf-ink)] shrink-0">

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft } from 'lucide-react';
 import { AppShell } from './components/AppShell';
+import { useEdgeSwipeBack } from './hooks/useEdgeSwipeBack';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { api, getSessionToken, setSessionToken } from './lib/api';
 import {
@@ -66,6 +68,7 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const intendedDeepLinkRef = useRef<{ type: 'join' | 'report'; token: string } | null>(null);
+  const navHistoryRef = useRef<Array<{ screen: string; projectId: string | null }>>([]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -360,12 +363,36 @@ export default function App() {
     }
   };
 
+  const pushHistory = useCallback((currScreen: string, currProjectId: string | null) => {
+    const stack = navHistoryRef.current;
+    const last = stack[stack.length - 1];
+    if (!last || last.screen !== currScreen || last.projectId !== currProjectId) {
+      stack.push({ screen: currScreen, projectId: currProjectId });
+      if (stack.length > 30) stack.shift();
+    }
+  }, []);
+
+  const exitProject = useCallback(() => {
+    navHistoryRef.current = [];
+    setActiveProjectId(null);
+    setProjectDetail(null);
+    setSelectedExpenseId(null);
+    setEditingExpense(null);
+    setCloningExpense(null);
+    setScreen('plist');
+    window.scrollTo(0, 0);
+  }, []);
+
   const navigate = (nextScreen: string) => {
     if (nextScreen === 'join-demo') {
+      pushHistory(screen, activeProjectId);
       setJoinToken('phuquoc-2027-invite');
       setScreen('join');
       window.scrollTo(0, 0);
       return;
+    }
+    if (nextScreen !== screen) {
+      pushHistory(screen, activeProjectId);
     }
     if (nextScreen === 'add') {
       setEditingExpense(null);
@@ -379,6 +406,7 @@ export default function App() {
   };
 
   const openProject = (pid: string) => {
+    pushHistory(screen, activeProjectId);
     setActiveProjectId(pid);
     setSelectedExpenseId(null);
     setEditingExpense(null);
@@ -386,6 +414,60 @@ export default function App() {
     setScreen('dash');
     window.scrollTo(0, 0);
   };
+
+  const goBack = useCallback(() => {
+    if (screen === 'exp' && selectedExpenseId) {
+      setSelectedExpenseId(null);
+      window.scrollTo(0, 0);
+      return;
+    }
+
+    const stack = navHistoryRef.current;
+    while (stack.length > 0) {
+      const prev = stack.pop()!;
+      if (prev.screen === screen && prev.projectId === activeProjectId) {
+        continue;
+      }
+      if (prev.screen === 'plist' && prev.projectId === null) {
+        exitProject();
+        return;
+      }
+      setSelectedExpenseId(null);
+      setEditingExpense(null);
+      setCloningExpense(null);
+      if (prev.projectId !== activeProjectId) {
+        setActiveProjectId(prev.projectId);
+        if (!prev.projectId) setProjectDetail(null);
+      }
+      setScreen(prev.screen);
+      window.scrollTo(0, 0);
+      return;
+    }
+
+    if (selectedExpenseId) {
+      setSelectedExpenseId(null);
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (screen === 'add') {
+      setEditingExpense(null);
+      setCloningExpense(null);
+      setScreen(editingExpense ? 'exp' : 'dash');
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (activeProjectId && screen !== 'dash') {
+      setScreen('dash');
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (screen !== 'plist') {
+      exitProject();
+    }
+  }, [screen, selectedExpenseId, activeProjectId, editingExpense, exitProject]);
+
+  const canGoBack = Boolean(user && (selectedExpenseId !== null || screen !== 'plist'));
+  const swipeVisual = useEdgeSwipeBack(canGoBack, goBack);
 
   if (!authChecked) {
     return (
@@ -594,8 +676,10 @@ export default function App() {
             isOffline={isOffline}
             onNavigate={navigate}
             onOpenExpense={(expId) => {
+              pushHistory(screen, activeProjectId);
               setSelectedExpenseId(expId);
               setScreen('exp');
+              window.scrollTo(0, 0);
             }}
             onRefresh={refreshAll}
             onToast={showToast}
@@ -612,14 +696,18 @@ export default function App() {
             isOffline={isOffline}
             onAddNew={() => navigate('add')}
             onEditExpense={(exp) => {
+              pushHistory(screen, activeProjectId);
               setEditingExpense(exp);
               setCloningExpense(null);
               setScreen('add');
+              window.scrollTo(0, 0);
             }}
             onCloneExpense={(exp) => {
+              pushHistory(screen, activeProjectId);
               setEditingExpense(null);
               setCloningExpense(exp);
               setScreen('add');
+              window.scrollTo(0, 0);
             }}
             onRefresh={refreshAll}
             onToast={showToast}
@@ -739,9 +827,31 @@ export default function App() {
         hasActiveProject={Boolean(projectDetail)}
         canAddExpense={canAddExpense}
         onNavigate={navigate}
+        onExitProject={exitProject}
       >
         {renderScreen()}
       </AppShell>
+
+      {swipeVisual.active && (
+        <div
+          aria-hidden="true"
+          className="fixed left-0 z-50 pointer-events-none"
+          style={{
+            top: `${Math.max(72, Math.min(window.innerHeight - 72, swipeVisual.y || window.innerHeight / 2))}px`,
+            transform: `translate(${Math.round(swipeVisual.progress * 18)}px, -50%)`,
+          }}
+        >
+          <div
+            className={`w-10 h-11 rounded-r-full shadow-lg flex items-center justify-center border border-l-0 transition-colors ${
+              swipeVisual.ready
+                ? 'bg-[var(--sf-primary)] text-[var(--sf-on-primary)] border-[var(--sf-primary)]'
+                : 'bg-[var(--sf-surface)] text-[var(--sf-ink)] border-[var(--sf-border)]'
+            }`}
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </div>
+        </div>
+      )}
 
       {toastMsg && (
         <div

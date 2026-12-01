@@ -3,6 +3,10 @@ import { AlertCircle, Check, ImagePlus, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import { processImageFile } from '../lib/imageUtils';
+import {
+  computeExpenseParticipantShares,
+  normalizeCompanionCounts,
+} from '../shared/finance';
 import type { Expense, ExpenseAttachment, Locale, ProjectDetailDTO } from '../shared/types';
 
 interface ExpenseFormPageProps {
@@ -61,6 +65,17 @@ export const ExpenseFormPage: React.FC<ExpenseFormPageProps> = ({
       return cloningExpense.participantIds.filter((id) => activeSet.has(id));
     }
     return activeMembers.map((m) => m.userId);
+  });
+  const [companionCounts, setCompanionCounts] = useState<Record<string, number>>(() => {
+    if (editingExpense) {
+      return normalizeCompanionCounts(editingExpense.participantIds, editingExpense.companionCounts);
+    }
+    if (cloningExpense) {
+      const activeSet = new Set(activeMembers.map((m) => m.userId));
+      const kept = cloningExpense.participantIds.filter((id) => activeSet.has(id));
+      return normalizeCompanionCounts(kept, cloningExpense.companionCounts);
+    }
+    return {};
   });
   const [attachments, setAttachments] = useState<ExpenseAttachment[]>(
     editingExpense ? [...editingExpense.attachments] : []
@@ -127,6 +142,26 @@ export const ExpenseFormPage: React.FC<ExpenseFormPageProps> = ({
     );
   };
 
+  const updateCompanionCount = (uid: string, nextVal: number) => {
+    const safe = Math.max(0, Math.floor(nextVal));
+    setCompanionCounts((prev) => {
+      const copy = { ...prev };
+      if (safe === 0) delete copy[uid];
+      else copy[uid] = safe;
+      return copy;
+    });
+  };
+
+  const shareSummary = useMemo(
+    () =>
+      computeExpenseParticipantShares({
+        amountMinor: parsedAmountMinor,
+        participantIds,
+        companionCounts,
+      }),
+    [parsedAmountMinor, participantIds, companionCounts]
+  );
+
   const handleSelectAll = () => {
     const allActiveIds = activeMembers.map((m) => m.userId);
     if (editingExpense) {
@@ -173,6 +208,8 @@ export const ExpenseFormPage: React.FC<ExpenseFormPageProps> = ({
       return;
     }
 
+    const normalizedCompanions = normalizeCompanionCounts(participantIds, companionCounts);
+
     setSaving(true);
     try {
       if (editingExpense) {
@@ -183,6 +220,7 @@ export const ExpenseFormPage: React.FC<ExpenseFormPageProps> = ({
           amountMinor: parsedAmountMinor,
           payerId,
           participantIds,
+          companionCounts: normalizedCompanions,
           attachments,
         });
         onToast(isEn ? 'Expense updated' : `Đã cập nhật “${title.trim()}”`);
@@ -194,6 +232,7 @@ export const ExpenseFormPage: React.FC<ExpenseFormPageProps> = ({
           amountMinor: parsedAmountMinor,
           payerId,
           participantIds,
+          companionCounts: normalizedCompanions,
           attachments,
           clientRequestId: clientRequestIdRef.current,
         });
@@ -473,41 +512,95 @@ export const ExpenseFormPage: React.FC<ExpenseFormPageProps> = ({
             </button>
           </div>
 
+          <p className="text-xs text-[var(--sf-muted)]">
+            {isEn
+              ? 'Companions default to 0. Increasing companions includes their share in that member’s total.'
+              : 'Mỗi thành viên chịu chi mặc định có 0 người đi kèm; nếu tăng lên, tiền sẽ chia đều theo tổng số người và thành viên đó chịu cả phần của người đi kèm.'}
+          </p>
+
           <div className="space-y-2">
             {displayMembers.map((m) => {
               const checked = participantIds.includes(m.userId);
-              const perShare =
-                checked && parsedAmountMinor > 0 && participantIds.length > 0
-                  ? parsedAmountMinor / participantIds.length
-                  : 0;
+              const compCount = checked ? Math.max(0, Math.floor(companionCounts[m.userId] ?? 0)) : 0;
+              const units = 1 + compCount;
+              const perShare = checked ? shareSummary.sharesByUserId[m.userId] ?? 0 : 0;
               return (
-                <label
+                <div
                   key={m.userId}
-                  className={`flex items-center justify-between gap-3 min-h-[48px] px-3.5 rounded-xl border cursor-pointer transition-colors ${
+                  className={`flex flex-wrap items-center justify-between gap-2.5 min-h-[52px] px-3.5 py-2 rounded-xl border transition-colors ${
                     checked
                       ? 'border-[var(--sf-primary)] bg-[var(--sf-primary-soft)]'
                       : 'border-[var(--sf-border)] bg-[var(--sf-surface)]'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-3 cursor-pointer flex-1 min-w-[160px]">
                     <input
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleParticipant(m.userId)}
-                      className="w-5 h-5 accent-[var(--sf-primary)]"
+                      className="w-5 h-5 accent-[var(--sf-primary)] shrink-0"
                     />
                     <span className="text-sm font-medium text-[var(--sf-ink)]">
                       {m.displayName}
                       {m.userId === payerId ? (isEn ? ' (payer)' : ' (người trả)') : ''}
                       {m.status !== 'active' ? (isEn ? ' (left)' : ' (đã rời)') : ''}
                     </span>
-                  </div>
-                  {checked && parsedAmountMinor > 0 && (
-                    <span className="num text-sm font-semibold text-[var(--sf-ink)]">
-                      {formatMoney(perShare, project.currency, locale)}
-                    </span>
+                  </label>
+
+                  {checked && (
+                    <div className="flex items-center gap-3 ml-auto">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-[var(--sf-muted)]">
+                          {isEn ? 'Companions:' : 'Đi kèm:'}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={
+                            isEn
+                              ? `Decrease companions for ${m.displayName}`
+                              : `Giảm người đi kèm của ${m.displayName}`
+                          }
+                          disabled={compCount <= 0}
+                          onClick={() => updateCompanionCount(m.userId, compCount - 1)}
+                          className="w-8 h-8 rounded-lg border border-[var(--sf-border)] bg-[var(--sf-surface)] text-sm font-bold text-[var(--sf-ink)] hover:bg-[var(--sf-surface-subtle)] disabled:opacity-35 inline-flex items-center justify-center"
+                        >
+                          -
+                        </button>
+                        <span
+                          aria-label={isEn ? 'Companion count' : 'Số người đi kèm'}
+                          className="num w-6 text-center text-sm font-semibold text-[var(--sf-ink)]"
+                        >
+                          {compCount}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={
+                            isEn
+                              ? `Increase companions for ${m.displayName}`
+                              : `Tăng người đi kèm của ${m.displayName}`
+                          }
+                          onClick={() => updateCompanionCount(m.userId, compCount + 1)}
+                          className="w-8 h-8 rounded-lg border border-[var(--sf-border)] bg-[var(--sf-surface)] text-sm font-bold text-[var(--sf-ink)] hover:bg-[var(--sf-surface-subtle)] inline-flex items-center justify-center"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      {parsedAmountMinor > 0 && (
+                        <div className="text-right min-w-[82px]">
+                          <div className="num text-sm font-semibold text-[var(--sf-ink)]">
+                            {formatMoney(perShare, project.currency, locale)}
+                          </div>
+                          {compCount > 0 && (
+                            <div className="text-[11px] text-[var(--sf-muted)]">
+                              {isEn ? `${units} shares` : `${units} phần`}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
-                </label>
+                </div>
               );
             })}
           </div>
@@ -517,15 +610,21 @@ export const ExpenseFormPage: React.FC<ExpenseFormPageProps> = ({
           )}
 
           <div className="border-t border-dashed border-[var(--sf-border)] pt-3 space-y-1">
-            <div className="flex items-center justify-between text-sm">
+            <div className="flex items-center justify-between gap-2 text-sm">
               <span className="text-[var(--sf-muted)]">
-                {isEn
+                {shareSummary.totalCompanions > 0
+                  ? isEn
+                    ? `Split across ${shareSummary.totalUnits} shares (${participantIds.length} + ${shareSummary.totalCompanions} companions)`
+                    : `Chia đều ${shareSummary.totalUnits} phần (${participantIds.length} thành viên + ${shareSummary.totalCompanions} đi kèm)`
+                  : isEn
                   ? `Split equally among ${participantIds.length}`
                   : `Chia đều cho ${participantIds.length} người`}
               </span>
-              <span className="num font-bold text-[var(--sf-ink)]">
-                {participantIds.length > 0 && parsedAmountMinor > 0
-                  ? formatMoney(parsedAmountMinor / participantIds.length, project.currency, locale)
+              <span className="num font-bold text-[var(--sf-ink)] shrink-0">
+                {shareSummary.totalUnits > 0 && parsedAmountMinor > 0
+                  ? `${formatMoney(shareSummary.unitShare, project.currency, locale)}${
+                      shareSummary.totalCompanions > 0 ? (isEn ? ' / person' : ' / người') : ''
+                    }`
                   : '—'}
               </span>
             </div>

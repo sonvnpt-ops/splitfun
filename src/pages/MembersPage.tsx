@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { PersonalQrModal, QrMatrixSvg } from '../components/QrCodeSvg';
+import { UserAvatar } from '../components/UserAvatar';
 import { api } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import type { Locale, ProjectDetailDTO } from '../shared/types';
@@ -243,12 +244,7 @@ export const MembersPage: React.FC<MembersPageProps> = ({
               <div key={m.userId} className="p-4 sm:px-5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      aria-hidden="true"
-                      className="w-10 h-10 rounded-full bg-[var(--sf-primary-soft)] text-[var(--sf-primary)] font-display font-bold flex items-center justify-center shrink-0"
-                    >
-                      {m.displayName.charAt(0).toUpperCase()}
-                    </div>
+                    <UserAvatar name={m.displayName} avatarUrl={m.avatarUrl} />
                     <div className="min-w-0">
                       <div className="font-semibold text-[var(--sf-ink)] truncate">
                         {m.displayName}
@@ -340,10 +336,13 @@ export const MembersPage: React.FC<MembersPageProps> = ({
                 key={jr.id}
                 className="p-4 sm:px-5 flex flex-wrap items-center justify-between gap-3"
               >
-                <div>
-                  <div className="font-semibold text-[var(--sf-ink)]">{jr.displayName}</div>
-                  <div className="text-xs text-[var(--sf-muted)]">
-                    {jr.email} · {formatDateTime(jr.createdAt, locale)}
+                <div className="flex items-center gap-3 min-w-0">
+                  <UserAvatar name={jr.displayName} avatarUrl={jr.avatarUrl} />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-[var(--sf-ink)] truncate">{jr.displayName}</div>
+                    <div className="text-xs text-[var(--sf-muted)] truncate">
+                      {jr.email} · {formatDateTime(jr.createdAt, locale)}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">

@@ -254,6 +254,7 @@ export const api = {
       amountMinor: number;
       payerId: string;
       participantIds: string[];
+      companionCounts?: Record<string, number>;
       attachments: ExpenseAttachment[];
       clientRequestId: string;
     }
@@ -272,6 +273,7 @@ export const api = {
       amountMinor: number;
       payerId: string;
       participantIds: string[];
+      companionCounts?: Record<string, number>;
       attachments?: ExpenseAttachment[];
     }
   ) =>

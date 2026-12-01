@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient, type User as SupabaseUser } from '@supabase/supabase-js';
+import { normalizeCompanionCounts } from '../shared/finance';
 import type {
   ActivityLog,
   AuthProvider,
@@ -157,6 +158,17 @@ function normalizeProvider(raw: unknown): AuthProvider {
   return 'email';
 }
 
+function extractSupabaseAvatarUrl(su: SupabaseUser): string | undefined {
+  const meta = (su.user_metadata || {}) as Record<string, unknown>;
+  const candidates = [meta.avatar_url, meta.picture];
+  for (const raw of candidates) {
+    if (typeof raw === 'string' && raw.trim()) {
+      return raw.trim();
+    }
+  }
+  return undefined;
+}
+
 function mapSupabaseUserToProfile(su: SupabaseUser, existing?: UserProfile): UserProfile {
   const meta = (su.user_metadata || {}) as Record<string, unknown>;
   const appMeta = (su.app_metadata || {}) as Record<string, unknown>;
@@ -168,7 +180,7 @@ function mapSupabaseUserToProfile(su: SupabaseUser, existing?: UserProfile): Use
     displayName,
     email: existing?.email || su.email || '',
     provider: existing?.provider || normalizeProvider(appMeta.provider),
-    avatarUrl: existing?.avatarUrl || (typeof meta.avatar_url === 'string' ? meta.avatar_url : undefined),
+    avatarUrl: existing?.avatarUrl || extractSupabaseAvatarUrl(su),
     qrDataUrl: existing?.qrDataUrl ?? null,
     qrUpdatedAt: existing?.qrUpdatedAt ?? null,
     locale: existing?.locale || 'vi',
@@ -188,17 +200,26 @@ export async function ensureSupabaseProfile(
 ): Promise<UserProfile> {
   const admin = getAdminClient(env);
   const existing = usersMap[su.id];
+  const oauthAvatar = extractSupabaseAvatarUrl(su);
   const profile = mapSupabaseUserToProfile(su, existing);
   if (!existing) {
     const { data: row } = await admin.from('profiles').select('*').eq('id', su.id).maybeSingle();
     if (row) {
       const hydrated = rowToProfile(row);
+      if (!hydrated.deletedAt && !hydrated.avatarUrl && oauthAvatar) {
+        hydrated.avatarUrl = oauthAvatar;
+        await admin.from('profiles').update({ avatar_url: oauthAvatar }).eq('id', su.id);
+      }
       usersMap[su.id] = hydrated;
       return hydrated;
     }
     await admin.from('profiles').upsert(profileToRow(profile), { onConflict: 'id' });
     usersMap[su.id] = profile;
     return profile;
+  }
+  if (!existing.deletedAt && !existing.avatarUrl && oauthAvatar) {
+    existing.avatarUrl = oauthAvatar;
+    await admin.from('profiles').update({ avatar_url: oauthAvatar }).eq('id', su.id);
   }
   return existing;
 }
@@ -655,22 +676,32 @@ export async function loadStateFromSupabase(env?: SupabaseEnvInput): Promise<Spl
     createdAt: String(r.created_at),
   }));
 
-  const expenses: Expense[] = (expensesRes.data || []).map((r) => ({
-    id: String(r.id),
-    projectId: String(r.project_id),
-    spentOn: String(r.spent_on),
-    title: String(r.title),
-    category: String(r.category),
-    amountMinor: Number(r.amount_minor),
-    payerId: String(r.payer_id),
-    participantIds: Array.isArray(r.participant_ids) ? (r.participant_ids as string[]) : [],
-    attachments: Array.isArray(r.attachments) ? (r.attachments as Expense['attachments']) : [],
-    createdBy: String(r.created_by),
-    lockedAt: typeof r.locked_at === 'string' ? r.locked_at : null,
-    clientRequestId: String(r.client_request_id),
-    createdAt: String(r.created_at),
-    updatedAt: String(r.updated_at),
-  }));
+  const expenses: Expense[] = (expensesRes.data || []).map((r) => {
+    const participantIds = Array.isArray(r.participant_ids) ? (r.participant_ids as string[]) : [];
+    const normalizedCompanions = normalizeCompanionCounts(
+      participantIds,
+      r.companion_counts as Record<string, unknown> | null | undefined
+    );
+    return {
+      id: String(r.id),
+      projectId: String(r.project_id),
+      spentOn: String(r.spent_on),
+      title: String(r.title),
+      category: String(r.category),
+      amountMinor: Number(r.amount_minor),
+      payerId: String(r.payer_id),
+      participantIds,
+      ...(Object.keys(normalizedCompanions).length > 0
+        ? { companionCounts: normalizedCompanions }
+        : {}),
+      attachments: Array.isArray(r.attachments) ? (r.attachments as Expense['attachments']) : [],
+      createdBy: String(r.created_by),
+      lockedAt: typeof r.locked_at === 'string' ? r.locked_at : null,
+      clientRequestId: String(r.client_request_id),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    };
+  });
 
   const fundTransactions: FundTransaction[] = (fundRes.data || []).map((r) => ({
     id: String(r.id),
@@ -849,26 +880,53 @@ export async function syncSupabaseSnapshot(
   }
 
   if (copy.expenses.length > 0) {
+    const expenseBaseRows = copy.expenses.map((e) => ({
+      id: e.id,
+      project_id: e.projectId,
+      spent_on: e.spentOn,
+      title: e.title,
+      category: e.category,
+      amount_minor: e.amountMinor,
+      payer_id: e.payerId,
+      participant_ids: e.participantIds,
+      attachments: e.attachments,
+      created_by: e.createdBy,
+      locked_at: e.lockedAt,
+      client_request_id: e.clientRequestId,
+      created_at: e.createdAt,
+      updated_at: e.updatedAt,
+    }));
+
     ops.push(
-      admin.from('expenses').upsert(
-        copy.expenses.map((e) => ({
-          id: e.id,
-          project_id: e.projectId,
-          spent_on: e.spentOn,
-          title: e.title,
-          category: e.category,
-          amount_minor: e.amountMinor,
-          payer_id: e.payerId,
-          participant_ids: e.participantIds,
-          attachments: e.attachments,
-          created_by: e.createdBy,
-          locked_at: e.lockedAt,
-          client_request_id: e.clientRequestId,
-          created_at: e.createdAt,
-          updated_at: e.updatedAt,
-        })),
-        { onConflict: 'id' }
-      )
+      (async () => {
+        const rowsWithCompanions = copy.expenses.map((e, idx) => ({
+          ...expenseBaseRows[idx],
+          companion_counts: e.companionCounts ?? {},
+        }));
+        const { error } = await admin
+          .from('expenses')
+          .upsert(rowsWithCompanions, { onConflict: 'id' });
+        if (!error) return;
+
+        if (error.message?.includes('companion_counts')) {
+          const usesCompanions = copy.expenses.some(
+            (e) => e.companionCounts && Object.keys(e.companionCounts).length > 0
+          );
+          if (!usesCompanions) {
+            const { error: fallbackErr } = await admin
+              .from('expenses')
+              .upsert(expenseBaseRows, { onConflict: 'id' });
+            if (fallbackErr) {
+              console.error('Supabase expenses upsert error:', fallbackErr.message);
+            }
+            return;
+          }
+          throw new Error(
+            'Cơ sở dữ liệu Supabase chưa có cột companion_counts trong bảng expenses. Hãy chạy lệnh SQL bổ sung cột companion_counts trong Supabase SQL Editor rồi thử lại.'
+          );
+        }
+        console.error('Supabase expenses upsert error:', error.message);
+      })()
     );
   }
 

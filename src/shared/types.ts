@@ -110,6 +110,7 @@ export interface Expense {
   amountMinor: number;
   payerId: string;
   participantIds: string[];
+  companionCounts?: Record<string, number>;
   attachments: ExpenseAttachment[];
   createdBy: string;
   lockedAt: string | null;
@@ -220,6 +221,7 @@ export interface FeedbackItem {
 export interface MemberBalance {
   userId: string;
   displayName: string;
+  avatarUrl?: string | null;
   role: MemberRole;
   isActive: boolean;
   isTreasurer: boolean;
@@ -269,12 +271,13 @@ export interface ProjectDetailDTO {
     ProjectMember & {
       displayName: string;
       email: string;
+      avatarUrl?: string | null;
       hasQr: boolean;
       qrUpdatedAt: string | null;
       deletedAt: string | null;
     }
   >;
-  joinRequests: Array<JoinRequest & { displayName: string; email: string }>;
+  joinRequests: Array<JoinRequest & { displayName: string; email: string; avatarUrl?: string | null }>;
   expenses: Expense[];
   fundTransactions: FundTransaction[];
   settlementPayments: SettlementPayment[];
