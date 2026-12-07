@@ -141,7 +141,16 @@ export function computeProjectFinances(params: {
     }
   }
 
-  const fundBalanceMinor = totalAdvanceMinor + totalDepositMinor - totalRefundMinor;
+  const initialFundMinor = Math.max(0, Math.round(project.initialFundMinor ?? 0));
+  const activeMemberIds = new Set(
+    members.filter((m) => m.status === 'active').map((m) => m.userId)
+  );
+  const divisorCount = activeMemberIds.size > 0 ? activeMemberIds.size : allUserIds.size;
+  const initialFundPerMemberRaw =
+    initialFundMinor > 0 && divisorCount > 0 ? initialFundMinor / divisorCount : 0;
+
+  const fundBalanceMinor =
+    initialFundMinor + totalAdvanceMinor + totalDepositMinor - totalRefundMinor;
 
   const paymentByMember = new Map<string, SettlementPayment>();
   for (const sp of settlementPayments) {
@@ -155,6 +164,7 @@ export function computeProjectFinances(params: {
     owedRaw: number;
     expenseDiffRaw: number;
     fundContributionMinor: number;
+    initialFundShareRaw: number;
     netRaw: number;
     isTreasurer: boolean;
   }> = [];
@@ -164,13 +174,18 @@ export function computeProjectFinances(params: {
     const owedRaw = owedMap.get(uid) ?? 0;
     const expenseDiffRaw = paidRaw - owedRaw;
     const fundContributionMinor = fundMap.get(uid) ?? 0;
-    const netRaw = expenseDiffRaw + fundContributionMinor;
+    const initialFundShareRaw =
+      initialFundMinor > 0 && (activeMemberIds.size === 0 || activeMemberIds.has(uid))
+        ? initialFundPerMemberRaw
+        : 0;
+    const netRaw = expenseDiffRaw + fundContributionMinor + initialFundShareRaw;
     rawBalances.push({
       uid,
       paidRaw,
       owedRaw,
       expenseDiffRaw,
       fundContributionMinor,
+      initialFundShareRaw,
       netRaw,
       isTreasurer: uid === project.treasurerId,
     });
@@ -272,6 +287,7 @@ export function computeProjectFinances(params: {
       owedRaw: rb.owedRaw,
       expenseDiffRaw: rb.expenseDiffRaw,
       fundContributionMinor: rb.fundContributionMinor,
+      initialFundShareRaw: rb.initialFundShareRaw,
       netRaw: rb.netRaw,
       netFinalMinor,
       confirmedNetMinor,
@@ -314,6 +330,8 @@ export function computeProjectFinances(params: {
       totalAdvanceMinor,
       totalDepositMinor,
       totalRefundMinor,
+      initialFundMinor,
+      initialFundPerMemberRaw,
       fundBalanceMinor,
       expenseCount: expenses.length,
       settledNonTreasurerCount,

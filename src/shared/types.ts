@@ -79,6 +79,7 @@ export interface Project {
   deleteRequestedAt: string | null;
   statusBeforeDelete: ProjectStatus | null;
   fundUnreconciled: boolean;
+  initialFundMinor: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -229,6 +230,7 @@ export interface MemberBalance {
   owedRaw: number;
   expenseDiffRaw: number;
   fundContributionMinor: number;
+  initialFundShareRaw: number;
   netRaw: number;
   netFinalMinor: number;
   confirmedNetMinor: number | null;
@@ -244,6 +246,8 @@ export interface ProjectSummary {
   totalAdvanceMinor: number;
   totalDepositMinor: number;
   totalRefundMinor: number;
+  initialFundMinor: number;
+  initialFundPerMemberRaw: number;
   fundBalanceMinor: number;
   expenseCount: number;
   settledNonTreasurerCount: number;

@@ -128,7 +128,11 @@ export const SettlementPage: React.FC<SettlementPageProps> = ({
       <div className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-4 text-sm text-[var(--sf-muted)] flex items-start gap-2.5">
         <Info className="w-4 h-4 text-[var(--sf-primary)] shrink-0 mt-0.5" />
         <span>
-          {isEn
+          {summary.initialFundMinor > 0
+            ? isEn
+              ? 'Calculated automatically by the system: Final Result = (Paid − Share Owed) + Fund Contribution + (Initial Fund / Members). Transfers occur outside the app, then the Treasurer confirms status.'
+              : 'Số liệu do hệ thống tính tự động: Kết quả = (Đã chi − Phải chịu) + Đã nộp quỹ + (Quỹ gốc / Số thành viên). Chuyển khoản diễn ra bên ngoài, sau đó Thủ quỹ xác nhận trạng thái.'
+            : isEn
             ? 'Calculated automatically by the system: Final Result = (Paid − Share Owed) + Fund Contribution. Transfers occur outside the app, then the Treasurer confirms status.'
             : 'Số liệu do hệ thống tính tự động: Kết quả = (Đã chi − Phải chịu) + Đã nộp quỹ. Chuyển khoản diễn ra bên ngoài, sau đó Thủ quỹ xác nhận trạng thái.'}
         </span>
@@ -260,6 +264,17 @@ export const SettlementPage: React.FC<SettlementPageProps> = ({
                     {formatSignedMoney(b.fundContributionMinor, project.currency, locale)}
                   </span>
                 </div>
+
+                {summary.initialFundMinor > 0 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--sf-muted)]">
+                      {isEn ? 'Initial fund share (Quỹ gốc / members)' : 'Giảm từ quỹ gốc (quỹ gốc / thành viên)'}
+                    </span>
+                    <span className="num font-medium text-[var(--sf-pos)]">
+                      {formatSignedMoney(b.initialFundShareRaw, project.currency, locale)}
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex items-baseline justify-between gap-2 pt-2 border-t border-[var(--sf-border)]">
                   <div>

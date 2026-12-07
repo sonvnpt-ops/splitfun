@@ -273,7 +273,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   </div>
                 </div>
 
-                <div className="border-t border-dashed border-[var(--sf-border)] pt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="border-t border-dashed border-[var(--sf-border)] pt-4 grid grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div>
+                    <div className="text-xs text-[var(--sf-muted)]">
+                      {isEn ? 'Initial fund' : 'Quỹ gốc'}
+                    </div>
+                    <div className="num text-lg font-semibold text-[var(--sf-ink)] mt-0.5">
+                      {formatMoney(summary.initialFundMinor, project.currency, locale)}
+                    </div>
+                    {summary.initialFundMinor > 0 && (
+                      <div className="text-[11px] text-[var(--sf-pos)] mt-0.5">
+                        {isEn ? '−' : 'Giảm '}
+                        <span className="num">
+                          {formatMoney(summary.initialFundPerMemberRaw, project.currency, locale)}
+                        </span>
+                        {isEn ? '/member' : '/người'}
+                      </div>
+                    )}
+                  </div>
                   <div>
                     <div className="text-xs text-[var(--sf-muted)]">
                       {isEn ? 'Total advances' : 'Tổng tạm ứng'}
@@ -302,7 +319,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               </>
             ) : (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div
+                  className={`grid grid-cols-1 ${
+                    summary.initialFundMinor > 0 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
+                  } gap-4`}
+                >
                   <div>
                     <div className="text-sm text-[var(--sf-muted)]">
                       {isEn ? 'You paid' : 'Bạn đã thanh toán'}
@@ -327,6 +348,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       {formatMoney(myBalance?.fundContributionMinor ?? 0, project.currency, locale)}
                     </div>
                   </div>
+                  {summary.initialFundMinor > 0 && (
+                    <div>
+                      <div className="text-sm text-[var(--sf-muted)]">
+                        {isEn ? 'Initial fund credit' : 'Giảm từ quỹ gốc'}
+                      </div>
+                      <div className="num text-2xl sm:text-3xl font-bold text-[var(--sf-pos)] mt-1">
+                        +{formatMoney(myBalance?.initialFundShareRaw ?? 0, project.currency, locale)}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </>
             )}

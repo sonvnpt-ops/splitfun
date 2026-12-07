@@ -89,6 +89,7 @@ create table if not exists public.projects (
   delete_requested_at timestamptz,
   status_before_delete text check (status_before_delete in ('preparing', 'active', 'ended')),
   fund_unreconciled boolean not null default false,
+  initial_fund_minor bigint not null default 0 check (initial_fund_minor >= 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -327,6 +328,9 @@ on conflict (id) do update
 -- Idempotent incremental column additions for existing deployments
 alter table public.expenses
   add column if not exists companion_counts jsonb not null default '{}'::jsonb;
+
+alter table public.projects
+  add column if not exists initial_fund_minor bigint not null default 0;
 
 -- Explicit schema & table grants for Supabase service_role and authenticated roles
 grant usage on schema public to postgres, anon, authenticated, service_role;

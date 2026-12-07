@@ -153,7 +153,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div
+            className={`grid grid-cols-1 ${
+              summary.initialFundMinor > 0 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
+            } gap-3`}
+          >
             <div className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-4">
               <div className="text-xs text-[var(--sf-muted)]">
                 {isEn ? 'Total expenses' : 'Tổng chi phí'}
@@ -162,6 +166,16 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                 {formatMoney(summary.totalExpenseMinor, project.currency, locale)}
               </div>
             </div>
+            {summary.initialFundMinor > 0 && (
+              <div className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-4">
+                <div className="text-xs text-[var(--sf-muted)]">
+                  {isEn ? 'Initial fund' : 'Quỹ gốc'}
+                </div>
+                <div className="num text-2xl font-bold text-[var(--sf-ink)] mt-1">
+                  {formatMoney(summary.initialFundMinor, project.currency, locale)}
+                </div>
+              </div>
+            )}
             <div className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-4">
               <div className="text-xs text-[var(--sf-muted)]">
                 {isEn ? 'Fund balance' : 'Số dư quỹ'}
@@ -188,6 +202,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                   <th className="py-3 px-4 font-semibold text-right">{isEn ? 'Paid' : 'Đã chi'}</th>
                   <th className="py-3 px-4 font-semibold text-right">{isEn ? 'Owed' : 'Phải chịu'}</th>
                   <th className="py-3 px-4 font-semibold text-right">{isEn ? 'Fund' : 'Nộp quỹ'}</th>
+                  {summary.initialFundMinor > 0 && (
+                    <th className="py-3 px-4 font-semibold text-right">
+                      {isEn ? 'Initial Fund' : 'Quỹ gốc'}
+                    </th>
+                  )}
                   <th className="py-3 px-4 font-semibold text-right">
                     {isEn ? 'Final Net' : 'Quyết toán cuối'}
                   </th>
@@ -209,6 +228,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                     <td className="py-3 px-4 text-right num">
                       {formatMoney(b.fundContributionMinor, project.currency, locale)}
                     </td>
+                    {summary.initialFundMinor > 0 && (
+                      <td className="py-3 px-4 text-right num text-[var(--sf-pos)]">
+                        {formatSignedMoney(b.initialFundShareRaw, project.currency, locale)}
+                      </td>
+                    )}
                     <td
                       className={`py-3 px-4 text-right num font-semibold ${
                         b.netFinalMinor >= 0 ? 'text-[var(--sf-pos)]' : 'text-[var(--sf-neg)]'

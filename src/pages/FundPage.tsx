@@ -1,9 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Plus, Search, Wallet } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Pencil, Plus, Search, Wallet } from 'lucide-react';
 import { FundSparkline } from '../components/Charts';
 import { Modal } from '../components/Modal';
 import { api } from '../lib/api';
-import { formatDateTime, formatMoney } from '../lib/format';
+import { formatDateTime, formatMoney, formatSignedMoney } from '../lib/format';
 import type { FundKind, Locale, ProjectDetailDTO } from '../shared/types';
 
 interface FundPageProps {
@@ -35,6 +35,10 @@ export const FundPage: React.FC<FundPageProps> = ({
   const [note, setNote] = useState('');
   const [formErr, setFormErr] = useState('');
   const [saving, setSaving] = useState(false);
+  const [showInitialFundModal, setShowInitialFundModal] = useState(false);
+  const [initialFundText, setInitialFundText] = useState('');
+  const [initialFundErr, setInitialFundErr] = useState('');
+  const [savingInitialFund, setSavingInitialFund] = useState(false);
   const reqIdRef = useRef(
     typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now())
   );
@@ -46,18 +50,21 @@ export const FundPage: React.FC<FundPageProps> = ({
   const isAdminOnly = detail.myRole === 'admin' && !isTreasurer;
   const handoverPending = Boolean(detail.handover);
   const canRecord = isTreasurer && project.status !== 'ended' && !handoverPending && !isOffline;
+  const activeMembersCount = members.filter((m) => m.status === 'active').length;
 
   const getMemberName = (uid: string) =>
     members.find((m) => m.userId === uid)?.displayName ?? 'Thành viên';
 
   const sparkPoints = useMemo(() => {
     const asc = [...fundTransactions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    let running = 0;
-    return asc.map((t) => {
+    const base = summary.initialFundMinor;
+    let running = base;
+    const pts = asc.map((t) => {
       running += t.kind === 'refund' ? -t.amountMinor : t.amountMinor;
       return running;
     });
-  }, [fundTransactions]);
+    return base > 0 ? [base, ...pts] : pts;
+  }, [fundTransactions, summary.initialFundMinor]);
 
   const filtered = useMemo(() => {
     return fundTransactions.filter((t) => {
@@ -121,6 +128,46 @@ export const FundPage: React.FC<FundPageProps> = ({
     }
   };
 
+  const openInitialFundModal = () => {
+    setInitialFundErr('');
+    if (summary.initialFundMinor > 0) {
+      setInitialFundText(
+        isUsd ? (summary.initialFundMinor / 100).toString() : String(summary.initialFundMinor)
+      );
+    } else {
+      setInitialFundText('');
+    }
+    setShowInitialFundModal(true);
+  };
+
+  const handleSaveInitialFund = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setInitialFundErr('');
+    const trimmed = initialFundText.trim();
+    const amountMinor = !trimmed
+      ? 0
+      : isUsd
+      ? Math.round(Number(trimmed.replace(/[^\d.]/g, '')) * 100)
+      : Number(trimmed.replace(/\D/g, ''));
+
+    if (!Number.isFinite(amountMinor) || amountMinor < 0) {
+      setInitialFundErr(isEn ? 'Enter a valid non-negative amount' : 'Vui lòng nhập số tiền hợp lệ (>= 0)');
+      return;
+    }
+
+    setSavingInitialFund(true);
+    try {
+      await api.updateInitialFund(project.id, amountMinor);
+      setShowInitialFundModal(false);
+      onToast(isEn ? 'Initial fund updated' : 'Đã cập nhật Quỹ gốc');
+      onRefresh();
+    } catch (err) {
+      setInitialFundErr(err instanceof Error ? err.message : 'Không thể cập nhật Quỹ gốc');
+    } finally {
+      setSavingInitialFund(false);
+    }
+  };
+
   if (isAdminOnly) {
     return (
       <div className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-8 text-center space-y-2">
@@ -178,6 +225,67 @@ export const FundPage: React.FC<FundPageProps> = ({
         </div>
       )}
 
+      {/* Quỹ gốc (Initial Fund) Card */}
+      {(detail.canViewFullFinance || summary.initialFundMinor > 0 || isTreasurer) && (
+        <section className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <div className="text-sm font-semibold text-[var(--sf-muted)]">
+              {isEn ? 'Initial Fund (Quỹ gốc)' : 'Quỹ gốc ban đầu'}
+            </div>
+            <div className="num text-2xl font-bold text-[var(--sf-ink)]">
+              {formatMoney(summary.initialFundMinor, project.currency, locale)}
+            </div>
+            <div className="text-xs text-[var(--sf-muted)]">
+              {summary.initialFundMinor > 0 ? (
+                isEn ? (
+                  <>
+                    Reduces each member&apos;s settlement by{' '}
+                    <strong className="num text-[var(--sf-pos)]">
+                      {formatMoney(summary.initialFundPerMemberRaw, project.currency, locale)}
+                    </strong>{' '}
+                    ({activeMembersCount} active members)
+                  </>
+                ) : (
+                  <>
+                    Mỗi thành viên được giảm quyết toán{' '}
+                    <strong className="num text-[var(--sf-pos)]">
+                      {formatMoney(summary.initialFundPerMemberRaw, project.currency, locale)}
+                    </strong>{' '}
+                    ({formatMoney(summary.initialFundMinor, project.currency, locale)} / {activeMembersCount} thành viên)
+                  </>
+                )
+              ) : isTreasurer ? (
+                isEn
+                  ? 'Treasurer can set the starting project fund; split equally across members at settlement.'
+                  : 'Thủ quỹ nhập số tiền quỹ có từ đầu; tiền quyết toán mỗi thành viên được giảm = Quỹ gốc / số thành viên.'
+              ) : isEn ? (
+                'No initial fund set for this project.'
+              ) : (
+                'Dự án chưa có quỹ gốc ban đầu.'
+              )}
+            </div>
+          </div>
+
+          {isTreasurer && (
+            <button
+              type="button"
+              disabled={!canRecord}
+              onClick={openInitialFundModal}
+              className="min-h-[44px] px-4 rounded-xl border border-[var(--sf-border)] bg-[var(--sf-surface-subtle)] text-sm font-semibold text-[var(--sf-ink)] hover:border-[var(--sf-primary)] disabled:opacity-50 inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Pencil className="w-4 h-4" />
+              {summary.initialFundMinor > 0
+                ? isEn
+                  ? 'Edit Initial Fund'
+                  : 'Sửa quỹ gốc'
+                : isEn
+                ? 'Set Initial Fund'
+                : 'Nhập quỹ gốc'}
+            </button>
+          )}
+        </section>
+      )}
+
       {/* Fund Balance Card for Owner / Treasurer */}
       {detail.canViewFullFinance && (
         <section className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-5 space-y-2">
@@ -191,6 +299,23 @@ export const FundPage: React.FC<FundPageProps> = ({
               <div className="num text-3xl font-bold text-[var(--sf-ink)] mt-0.5">
                 {formatMoney(summary.fundBalanceMinor, project.currency, locale)}
               </div>
+              {summary.initialFundMinor > 0 && (
+                <div className="text-xs text-[var(--sf-muted)] mt-0.5">
+                  {isEn ? 'Initial fund' : 'Quỹ gốc'}:{' '}
+                  <span className="num font-medium">
+                    {formatMoney(summary.initialFundMinor, project.currency, locale)}
+                  </span>
+                  {' · '}
+                  {isEn ? 'Net transactions' : 'Thu/chi quỹ'}:{' '}
+                  <span className="num font-medium">
+                    {formatSignedMoney(
+                      summary.fundBalanceMinor - summary.initialFundMinor,
+                      project.currency,
+                      locale
+                    )}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="text-xs font-semibold text-[var(--sf-pos)] inline-flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4" />
@@ -378,6 +503,64 @@ export const FundPage: React.FC<FundPageProps> = ({
                 ? 'Save Transaction'
                 : 'Lưu giao dịch'}
             </button>
+          </form>
+        </Modal>
+      )}
+      {/* Initial Fund Modal (Treasurer only) */}
+      {showInitialFundModal && (
+        <Modal
+          title={isEn ? 'Set Initial Fund (Quỹ gốc)' : 'Nhập Quỹ gốc của dự án'}
+          onClose={() => setShowInitialFundModal(false)}
+        >
+          <form onSubmit={handleSaveInitialFund} noValidate className="space-y-4">
+            <p className="text-xs text-[var(--sf-muted)]">
+              {isEn
+                ? `Starting project fund will reduce each active member's settlement by Quỹ gốc / ${activeMembersCount} members.`
+                : `Quỹ gốc là số tiền dự án có sẵn từ đầu. Tiền quyết toán mỗi thành viên sẽ tự động giảm = Quỹ gốc / ${activeMembersCount} thành viên.`}
+            </p>
+            <div>
+              <label htmlFor="f-initial-fund" className="block text-sm font-semibold mb-1">
+                {isEn ? `Initial fund (${project.currency})` : `Số tiền Quỹ gốc (${project.currency})`}
+              </label>
+              <input
+                id="f-initial-fund"
+                type="text"
+                inputMode={isUsd ? 'decimal' : 'numeric'}
+                value={initialFundText}
+                onChange={(e) =>
+                  setInitialFundText(
+                    isUsd ? e.target.value.replace(/[^\d.]/g, '') : e.target.value.replace(/\D/g, '')
+                  )
+                }
+                placeholder="0"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[var(--sf-border)] bg-[var(--sf-surface)] text-[var(--sf-ink)] num"
+              />
+            </div>
+
+            {initialFundErr && <p className="text-xs text-[var(--sf-neg)]">{initialFundErr}</p>}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowInitialFundModal(false)}
+                className="min-h-[44px] px-4 rounded-xl border border-[var(--sf-border)] text-sm font-semibold"
+              >
+                {isEn ? 'Cancel' : 'Hủy'}
+              </button>
+              <button
+                type="submit"
+                disabled={savingInitialFund}
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--sf-primary)] text-[var(--sf-on-primary)] text-sm font-semibold disabled:opacity-50"
+              >
+                {savingInitialFund
+                  ? isEn
+                    ? 'Saving...'
+                    : 'Đang lưu...'
+                  : isEn
+                  ? 'Save Initial Fund'
+                  : 'Lưu quỹ gốc'}
+              </button>
+            </div>
           </form>
         </Modal>
       )}

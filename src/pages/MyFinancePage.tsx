@@ -61,6 +61,8 @@ export const MyFinancePage: React.FC<MyFinancePageProps> = ({
   const paid = myBal?.paidRaw ?? 0;
   const owed = myBal?.owedRaw ?? 0;
   const fund = myBal?.fundContributionMinor ?? 0;
+  const initialFundShare = myBal?.initialFundShareRaw ?? 0;
+  const hasInitialFund = detail.summary.initialFundMinor > 0;
   const net = myBal?.netFinalMinor ?? 0;
   const maxCompare = Math.max(paid, owed, 1);
 
@@ -75,7 +77,11 @@ export const MyFinancePage: React.FC<MyFinancePageProps> = ({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          hasInitialFund ? 'lg:grid-cols-5' : 'lg:grid-cols-4'
+        } gap-3`}
+      >
         <div className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-4">
           <div className="text-xs text-[var(--sf-muted)]">
             {isEn ? 'Paid out of pocket' : 'Đã thanh toán'}
@@ -100,6 +106,16 @@ export const MyFinancePage: React.FC<MyFinancePageProps> = ({
             {formatMoney(fund, project.currency, locale)}
           </div>
         </div>
+        {hasInitialFund && (
+          <div className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-4">
+            <div className="text-xs text-[var(--sf-muted)]">
+              {isEn ? 'Initial fund credit' : 'Giảm từ quỹ gốc'}
+            </div>
+            <div className="num text-xl font-bold text-[var(--sf-pos)] mt-1">
+              +{formatMoney(initialFundShare, project.currency, locale)}
+            </div>
+          </div>
+        )}
         <div className="rounded-2xl border border-[var(--sf-border)] bg-[var(--sf-surface)] p-4">
           <div className="text-xs text-[var(--sf-muted)]">
             {isEn ? 'Net settlement' : 'Kết quả quyết toán'}

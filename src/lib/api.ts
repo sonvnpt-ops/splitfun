@@ -310,6 +310,11 @@ export const api = {
     request<{ project: Project }>(`/api/projects/${projectId}/fund/reconcile-confirm`, {
       method: 'POST',
     }),
+  updateInitialFund: (projectId: string, initialFundMinor: number) =>
+    request<{ project: Project }>(`/api/projects/${projectId}/initial-fund`, {
+      method: 'PUT',
+      body: JSON.stringify({ initialFundMinor }),
+    }),
 
   // Settlement
   confirmSettlement: (projectId: string, memberId: string) =>

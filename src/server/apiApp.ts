@@ -1007,6 +1007,7 @@ apiApp.post('/api/projects', requireAuthMiddleware, async (c) => {
     deleteRequestedAt: null,
     statusBeforeDelete: null,
     fundUnreconciled: false,
+    initialFundMinor: 0,
     createdAt: now,
     updatedAt: now,
   };
@@ -1899,6 +1900,54 @@ apiApp.post('/api/projects/:id/fund', requireAuthMiddleware, async (c) => {
   await c.env.persistDb(db);
   c.env.broadcastEvent?.({ projectId: project.id, scope: 'fund', actorId: user.id });
   return c.json({ transaction: ft });
+});
+
+apiApp.put('/api/projects/:id/initial-fund', requireAuthMiddleware, async (c) => {
+  const db = c.get('db');
+  const user = c.get('user');
+  const project = db.projects[c.req.param('id')];
+  if (!project) return jsonError(c, 404, 'INVALID_INPUT', 'Dự án không tồn tại');
+  if (project.treasurerId !== user.id) {
+    return jsonError(c, 403, 'NOT_AUTHORIZED', 'Chỉ Thủ quỹ được nhập hoặc sửa Quỹ gốc');
+  }
+  if (project.status === 'ended') {
+    return jsonError(c, 400, 'PROJECT_ENDED', 'Dự án đã kết thúc, quỹ đã bị khóa');
+  }
+  const pendingHandover = db.handovers.find((h) => h.projectId === project.id && h.status === 'pending');
+  if (pendingHandover) {
+    return jsonError(
+      c,
+      409,
+      'HANDOVER_IN_PROGRESS',
+      'Quỹ đang tạm khóa vì đang trong quá trình bàn giao Thủ quỹ'
+    );
+  }
+
+  const { initialFundMinor } = (await c.req.json()) as { initialFundMinor: number };
+  if (
+    typeof initialFundMinor !== 'number' ||
+    !Number.isFinite(initialFundMinor) ||
+    initialFundMinor < 0
+  ) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Quỹ gốc phải là số tiền không âm');
+  }
+
+  const normalized = Math.round(initialFundMinor);
+  const now = new Date().toISOString();
+  project.initialFundMinor = normalized;
+  project.updatedAt = now;
+
+  addLog(
+    db,
+    project.id,
+    user,
+    'fund',
+    'Cập nhật Quỹ gốc',
+    `${normalized.toLocaleString('vi-VN')} ${project.currency}`
+  );
+  await c.env.persistDb(db);
+  c.env.broadcastEvent?.({ projectId: project.id, scope: 'fund', actorId: user.id });
+  return c.json({ project });
 });
 
 // -------- SETTLEMENT --------

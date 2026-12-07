@@ -552,12 +552,14 @@ function rowToProject(r: Record<string, unknown>): Project {
         ? r.status_before_delete
         : null,
     fundUnreconciled: Boolean(r.fund_unreconciled),
+    initialFundMinor:
+      r.initial_fund_minor != null ? Math.max(0, Math.round(Number(r.initial_fund_minor))) : 0,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
 }
 
-function projectToRow(p: Project) {
+function projectToRow(p: Project, includeInitialFund = true) {
   return {
     id: p.id,
     name: p.name,
@@ -574,6 +576,7 @@ function projectToRow(p: Project) {
     delete_requested_at: p.deleteRequestedAt,
     status_before_delete: p.statusBeforeDelete,
     fund_unreconciled: p.fundUnreconciled,
+    ...(includeInitialFund ? { initial_fund_minor: Math.max(0, Math.round(p.initialFundMinor ?? 0)) } : {}),
     created_at: p.createdAt,
     updated_at: p.updatedAt,
   };
@@ -837,11 +840,31 @@ export async function syncSupabaseSnapshot(
     if (error) console.error('Supabase profiles upsert error:', error.message);
   }
 
-  // 2. Upsert projects
-  const projectRows = Object.values(copy.projects).map(projectToRow);
-  if (projectRows.length > 0) {
+  // 2. Upsert projects (graceful fallback if initial_fund_minor migration hasn't run yet)
+  const projectsList = Object.values(copy.projects);
+  if (projectsList.length > 0) {
+    const projectRows = projectsList.map((p) => projectToRow(p, true));
     const { error } = await admin.from('projects').upsert(projectRows, { onConflict: 'id' });
-    if (error) console.error('Supabase projects upsert error:', error.message);
+    if (error) {
+      if (error.message?.includes('initial_fund_minor')) {
+        const usesInitialFund = projectsList.some((p) => (p.initialFundMinor ?? 0) > 0);
+        if (!usesInitialFund) {
+          const fallbackRows = projectsList.map((p) => projectToRow(p, false));
+          const { error: fallbackErr } = await admin
+            .from('projects')
+            .upsert(fallbackRows, { onConflict: 'id' });
+          if (fallbackErr) {
+            console.error('Supabase projects upsert error:', fallbackErr.message);
+          }
+        } else {
+          throw new Error(
+            'Cơ sở dữ liệu Supabase chưa có cột initial_fund_minor trong bảng projects. Hãy chạy lệnh SQL bổ sung cột initial_fund_minor trong Supabase SQL Editor rồi thử lại.'
+          );
+        }
+      } else {
+        console.error('Supabase projects upsert error:', error.message);
+      }
+    }
   }
 
   // 3. Upsert child tables in parallel
