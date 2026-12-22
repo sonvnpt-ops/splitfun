@@ -1,6 +1,14 @@
 import { Hono, type Context, type Next } from 'hono';
 import { computeProjectFinances, normalizeCompanionCounts } from '../shared/finance';
 import {
+  isSafeDateString,
+  isSafeImageDataUrl,
+  isSafeNonNegativeAmount,
+  isSafeOAuthUrl,
+  isSafePositiveAmount,
+  MAX_COMPANIONS_PER_MEMBER,
+} from '../shared/validation';
+import {
   exchangeSupabaseOAuth,
   getSupabaseEnabledProviders,
   getSupabaseOAuthUrl,
@@ -56,6 +64,7 @@ export interface OtpChallenge {
   email: string;
   code: string;
   purpose: 'register' | 'forgot' | 'unlock';
+  attempts?: number;
   pendingUser?: {
     displayName: string;
     passwordHash: string;
@@ -72,6 +81,7 @@ export interface BroadcastPayload {
   projectId?: string;
   scope: 'project' | 'expenses' | 'fund' | 'settlement' | 'members' | 'notifications';
   actorId: string;
+  recipientUserIds?: string[];
 }
 
 export interface ApiHostBindings {
@@ -86,16 +96,101 @@ type AppVariables = {
   db: DatabaseSchema;
 };
 
-export async function hashPasswordSha256(pw: string): Promise<string> {
+const PBKDF2_ITERATIONS = 100_000;
+const MAX_OTP_ATTEMPTS = 5;
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function fromHex(hex: string): Uint8Array<ArrayBuffer> | null {
+  if (!hex || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
+  const out = new Uint8Array(new ArrayBuffer(hex.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const ab = new TextEncoder().encode(a);
+  const bb = new TextEncoder().encode(b);
+  const maxLen = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+function isProductionRuntime(): boolean {
+  return typeof process !== 'undefined' && process.env?.NODE_ENV === 'production';
+}
+
+function generateOtpCode(): string {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return String(100000 + (buf[0] % 900000));
+}
+
+async function legacyHashPasswordSha256(pw: string): Promise<string> {
   const bytes = new TextEncoder().encode(pw + '_splitfun_salt');
   const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  return toHex(new Uint8Array(digest));
+}
+
+export async function hashPassword(pw: string): Promise<string> {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(pw),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+    key,
+    256
+  );
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${toHex(salt)}$${toHex(new Uint8Array(bits))}`;
+}
+
+async function verifyPassword(pw: string, storedHash?: string): Promise<{ ok: boolean; needsRehash: boolean }> {
+  if (!storedHash) return { ok: false, needsRehash: false };
+  if (storedHash.startsWith('pbkdf2$')) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 4) return { ok: false, needsRehash: false };
+    const iterations = Number(parts[1]);
+    const salt = fromHex(parts[2]);
+    const expectedHex = parts[3];
+    if (!Number.isInteger(iterations) || iterations < 10_000 || iterations > 500_000 || !salt || !expectedHex) {
+      return { ok: false, needsRehash: false };
+    }
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(pw),
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      key,
+      256
+    );
+    const derivedHex = toHex(new Uint8Array(bits));
+    return { ok: timingSafeEqualStr(derivedHex, expectedHex), needsRehash: iterations < PBKDF2_ITERATIONS };
+  }
+  const legacy = await legacyHashPasswordSha256(pw);
+  return { ok: timingSafeEqualStr(legacy, storedHash), needsRehash: true };
 }
 
 function randomHex(byteCount = 16): string {
   const arr = new Uint8Array(byteCount);
   crypto.getRandomValues(arr);
-  return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+  return toHex(arr);
 }
 
 function sanitizeUser(u: UserProfile) {
@@ -103,9 +198,81 @@ function sanitizeUser(u: UserProfile) {
   return rest;
 }
 
+function resolveSafeOAuthBaseOrigin(reqUrl: URL, configuredAppUrl?: string): string {
+  const cleanConfigured = configuredAppUrl?.trim().replace(/\/$/, '');
+  if (cleanConfigured && isSafeOAuthUrl(cleanConfigured)) {
+    try {
+      const cfg = new URL(cleanConfigured);
+      if (reqUrl.origin === cfg.origin) return cfg.origin;
+      if (
+        (reqUrl.hostname === 'localhost' || reqUrl.hostname === '127.0.0.1') &&
+        reqUrl.protocol === 'http:'
+      ) {
+        return reqUrl.origin;
+      }
+      // Allow same-account Cloudflare Workers preview subdomains (e.g. abc-splitfun.<acct>.workers.dev)
+      const cfgParts = cfg.hostname.split('.');
+      const reqParts = reqUrl.hostname.split('.');
+      if (
+        reqUrl.protocol === 'https:' &&
+        cfg.hostname.endsWith('.workers.dev') &&
+        reqUrl.hostname.endsWith('.workers.dev') &&
+        cfgParts.length >= 3 &&
+        reqParts.length >= 3 &&
+        cfgParts.slice(-3).join('.') === reqParts.slice(-3).join('.')
+      ) {
+        return reqUrl.origin;
+      }
+      return cfg.origin;
+    } catch {
+      return cleanConfigured;
+    }
+  }
+  if (isSafeOAuthUrl(reqUrl.origin)) {
+    return reqUrl.origin;
+  }
+  throw new Error('Không xác định được địa chỉ callback OAuth hợp lệ');
+}
+
+function validateAttachmentsList(
+  attachments: unknown
+): attachments is NonNullable<Expense['attachments']> {
+  if (!Array.isArray(attachments)) return false;
+  if (attachments.length > 3) return false;
+  for (const item of attachments) {
+    if (!item || typeof item !== 'object') return false;
+    const rec = item as Record<string, unknown>;
+    if (!isSafeImageDataUrl(rec.dataUrl)) return false;
+    if (rec.thumbUrl !== undefined && rec.thumbUrl !== null && !isSafeImageDataUrl(rec.thumbUrl)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function emitProjectEvent(
+  c: Context<AppEnv>,
+  db: DatabaseSchema,
+  projectId: string,
+  scope: BroadcastPayload['scope'],
+  actorId: string,
+  extraRecipientIds: string[] = []
+) {
+  const recipients = new Set<string>(extraRecipientIds);
+  for (const m of db.members) {
+    if (m.projectId === projectId) recipients.add(m.userId);
+  }
+  c.env.broadcastEvent?.({
+    projectId,
+    scope,
+    actorId,
+    recipientUserIds: Array.from(recipients),
+  });
+}
+
 function jsonError(
   c: Context,
-  status: 400 | 401 | 403 | 404 | 409 | 423 | 500 | 503,
+  status: 400 | 401 | 403 | 404 | 409 | 423 | 429 | 500 | 503,
   code: ErrorCode,
   message: string,
   extra?: Record<string, unknown>
@@ -325,21 +492,31 @@ export async function resolveAuthUserFromToken(
   }
   sess.lastActiveAt = new Date().toISOString();
   const user = db.users[sess.userId] ?? null;
-  return user ? { user, db } : null;
+  if (!user || user.deletedAt) {
+    delete db.sessions[token];
+    await bindings.persistDb(db);
+    return null;
+  }
+  return { user, db };
 }
 
 type AppEnv = { Bindings: ApiHostBindings; Variables: AppVariables };
 
 export const apiApp = new Hono<AppEnv>();
 
+apiApp.use('*', async (c, next) => {
+  await next();
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('Permissions-Policy', 'geolocation=(), microphone=()');
+  if (!c.res.headers.has('Cache-Control')) {
+    c.header('Cache-Control', 'no-store');
+  }
+});
+
 apiApp.onError((err, c) => {
   console.error('API unhandled error:', err);
-  return jsonError(
-    c,
-    500,
-    'INVALID_INPUT',
-    err instanceof Error ? err.message : 'Đã có lỗi xảy ra trên máy chủ'
-  );
+  return jsonError(c, 500, 'INVALID_INPUT', 'Đã có lỗi xảy ra trên máy chủ');
 });
 
 async function requireAuthMiddleware<P extends string>(
@@ -394,12 +571,12 @@ apiApp.get('/api/auth/config', async (c) => {
 });
 
 apiApp.post('/api/auth/quick-demo', async (c) => {
-  if (isSupabaseEnabled(c.env.env)) {
+  if (isSupabaseEnabled(c.env.env) || isProductionRuntime()) {
     return jsonError(
       c,
       403,
       'NOT_AUTHORIZED',
-      'Đăng nhập mẫu bị tắt khi đang kết nối Supabase Auth.'
+      'Đăng nhập mẫu bị tắt khi đang chạy môi trường thực tế hoặc kết nối Supabase Auth.'
     );
   }
   const db = await c.env.getDb();
@@ -425,11 +602,7 @@ apiApp.post('/api/auth/oauth-url', async (c) => {
   }
   try {
     const reqUrl = new URL(c.req.url);
-    const configuredAppUrl = c.env.env.APP_URL?.trim().replace(/\/$/, '');
-    const baseOrigin =
-      reqUrl.hostname.endsWith('.workers.dev') || !configuredAppUrl
-        ? reqUrl.origin
-        : configuredAppUrl;
+    const baseOrigin = resolveSafeOAuthBaseOrigin(reqUrl, c.env.env.APP_URL);
     const redirectTo = `${baseOrigin}/api/auth/oauth-callback`;
     const url = await getSupabaseOAuthUrl(provider, redirectTo, c.env.env);
     return c.json({ url });
@@ -456,7 +629,7 @@ const oauthCallbackHtml = `<!doctype html>
   var code = search.get('code') || '';
   var error = search.get('error_description') || hash.get('error_description') || search.get('error') || '';
   if (window.opener && window.opener !== window) {
-    window.opener.postMessage({ type: 'splitfun-oauth', accessToken: accessToken, code: code, error: error }, '*');
+    window.opener.postMessage({ type: 'splitfun-oauth', accessToken: accessToken, code: code, error: error }, window.location.origin);
     window.close();
   } else {
     window.location.replace('/');
@@ -490,11 +663,11 @@ apiApp.post('/api/auth/oauth-exchange', async (c) => {
 });
 
 apiApp.post('/api/auth/oauth', async (c) => {
-  if (isSupabaseEnabled(c.env.env)) {
+  if (isSupabaseEnabled(c.env.env) || isProductionRuntime()) {
     return jsonError(
       c,
-      400,
-      'INVALID_INPUT',
+      403,
+      'NOT_AUTHORIZED',
       'Vui lòng dùng luồng OAuth qua /api/auth/oauth-url khi kết nối Supabase'
     );
   }
@@ -578,8 +751,8 @@ apiApp.post('/api/auth/login', async (c) => {
       'Tài khoản đã bị khóa sau 10 lần nhập sai. Vui lòng mở khóa bằng OTP email.'
     );
   }
-  const hashed = await hashPasswordSha256(password || '');
-  if (user.passwordHash !== hashed) {
+  const pwCheck = await verifyPassword(password || '', user.passwordHash);
+  if (!pwCheck.ok) {
     user.failedAttempts += 1;
     await c.env.persistDb(db);
     if (user.failedAttempts >= 10) {
@@ -596,6 +769,9 @@ apiApp.post('/api/auth/login', async (c) => {
       'INVALID_CREDENTIALS',
       `Email hoặc mật khẩu không đúng (còn ${10 - user.failedAttempts} lần thử)`
     );
+  }
+  if (pwCheck.needsRehash) {
+    user.passwordHash = await hashPassword(password || '');
   }
   user.failedAttempts = 0;
   const token = crypto.randomUUID();
@@ -653,19 +829,20 @@ apiApp.post('/api/auth/register', async (c) => {
   if (Object.values(db.users).some((u) => u.email.toLowerCase() === norm && !u.deletedAt)) {
     return jsonError(c, 409, 'INVALID_INPUT', 'Email đã tồn tại');
   }
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const code = generateOtpCode();
   db.otps[norm] = {
     email: norm,
     code,
     purpose: 'register',
+    attempts: 0,
     pendingUser: {
-      displayName: displayName?.trim() || norm.split('@')[0],
-      passwordHash: await hashPasswordSha256(password),
+      displayName: (displayName?.trim() || norm.split('@')[0]).slice(0, 80),
+      passwordHash: await hashPassword(password),
     },
     expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
   };
   await c.env.persistDb(db);
-  return c.json({ ok: true, demoOtp: code });
+  return c.json(isProductionRuntime() ? { ok: true } : { ok: true, demoOtp: code });
 });
 
 apiApp.post('/api/auth/request-otp', async (c) => {
@@ -692,15 +869,16 @@ apiApp.post('/api/auth/request-otp', async (c) => {
   const db = await c.env.getDb();
   const user = Object.values(db.users).find((u) => u.email.toLowerCase() === norm && !u.deletedAt);
   if (!user) return jsonError(c, 404, 'INVALID_INPUT', 'Không tìm thấy tài khoản với email này');
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const code = generateOtpCode();
   db.otps[norm] = {
     email: norm,
     code,
     purpose: purpose || 'forgot',
+    attempts: 0,
     expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
   };
   await c.env.persistDb(db);
-  return c.json({ ok: true, demoOtp: code });
+  return c.json(isProductionRuntime() ? { ok: true } : { ok: true, demoOtp: code });
 });
 
 apiApp.post('/api/auth/verify-otp', async (c) => {
@@ -737,7 +915,27 @@ apiApp.post('/api/auth/verify-otp', async (c) => {
 
   const db = await c.env.getDb();
   const otp = db.otps[norm];
-  if (!otp || otp.code !== code || new Date(otp.expiresAt).getTime() < Date.now()) {
+  if (!otp || new Date(otp.expiresAt).getTime() < Date.now()) {
+    if (otp) {
+      delete db.otps[norm];
+      await c.env.persistDb(db);
+    }
+    return jsonError(c, 400, 'INVALID_OTP', 'Mã OTP không đúng hoặc đã hết hạn');
+  }
+  const submittedCode = typeof code === 'string' ? code.trim() : '';
+  if (!timingSafeEqualStr(otp.code, submittedCode)) {
+    otp.attempts = (otp.attempts ?? 0) + 1;
+    if (otp.attempts >= MAX_OTP_ATTEMPTS) {
+      delete db.otps[norm];
+      await c.env.persistDb(db);
+      return jsonError(
+        c,
+        429,
+        'INVALID_OTP',
+        'Bạn đã nhập sai OTP quá 5 lần. Vui lòng yêu cầu mã mới.'
+      );
+    }
+    await c.env.persistDb(db);
     return jsonError(c, 400, 'INVALID_OTP', 'Mã OTP không đúng hoặc đã hết hạn');
   }
   let user: UserProfile | undefined;
@@ -770,7 +968,7 @@ apiApp.post('/api/auth/verify-otp', async (c) => {
           'Mật khẩu tối thiểu 8 ký tự, gồm chữ hoa, chữ thường và chữ số'
         );
       }
-      user.passwordHash = await hashPasswordSha256(newPassword);
+      user.passwordHash = await hashPassword(newPassword);
     }
   }
   delete db.otps[norm];
@@ -831,8 +1029,13 @@ apiApp.put('/api/profile/qr', requireAuthMiddleware, async (c) => {
   const db = c.get('db');
   const user = c.get('user');
   const { qrDataUrl } = (await c.req.json()) as { qrDataUrl: string | null };
-  if (qrDataUrl && qrDataUrl.length > 7_000_000) {
-    return jsonError(c, 400, 'FILE_TOO_LARGE', 'Ảnh QR vượt quá 5 MB');
+  if (qrDataUrl !== null && qrDataUrl !== undefined && qrDataUrl !== '') {
+    if (typeof qrDataUrl === 'string' && qrDataUrl.length > 7_000_000) {
+      return jsonError(c, 400, 'FILE_TOO_LARGE', 'Ảnh QR vượt quá 5 MB');
+    }
+    if (!isSafeImageDataUrl(qrDataUrl)) {
+      return jsonError(c, 400, 'INVALID_INPUT', 'Định dạng ảnh QR không hợp lệ (chỉ hỗ trợ PNG/JPEG/WEBP)');
+    }
   }
   user.qrDataUrl = qrDataUrl || null;
   user.qrUpdatedAt = qrDataUrl ? new Date().toISOString() : null;
@@ -977,13 +1180,31 @@ apiApp.post('/api/projects', requireAuthMiddleware, async (c) => {
       categories?: string[];
       cloneFromProjectId?: string | null;
     };
-  if (!name?.trim()) return jsonError(c, 400, 'INVALID_INPUT', 'Nhập tên dự án');
-  if (expenseLimitMinor !== null && expenseLimitMinor !== undefined && expenseLimitMinor <= 0) {
+  if (!name?.trim() || name.trim().length > 120) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Tên dự án không hợp lệ (1–120 ký tự)');
+  }
+  if (
+    expenseLimitMinor !== null &&
+    expenseLimitMinor !== undefined &&
+    !isSafePositiveAmount(expenseLimitMinor)
+  ) {
     return jsonError(c, 400, 'INVALID_INPUT', 'Hạn mức phải lớn hơn 0');
   }
 
-  let finalCats = categories?.length ? categories : [...DEFAULT_CATEGORIES];
+  let finalCats = Array.isArray(categories) && categories.length
+    ? categories
+        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        .map((x) => x.trim().slice(0, 60))
+        .slice(0, 30)
+    : [...DEFAULT_CATEGORIES];
+  if (!finalCats.length) finalCats = [...DEFAULT_CATEGORIES];
   if (cloneFromProjectId && db.projects[cloneFromProjectId]) {
+    const canClone = db.members.some(
+      (m) => m.projectId === cloneFromProjectId && m.userId === user.id
+    );
+    if (!canClone) {
+      return jsonError(c, 403, 'NOT_AUTHORIZED', 'Không có quyền sao chép cấu hình từ dự án này');
+    }
     finalCats = [...db.projects[cloneFromProjectId].categories];
   }
 
@@ -996,9 +1217,12 @@ apiApp.post('/api/projects', requireAuthMiddleware, async (c) => {
     name: name.trim(),
     status: initialStatus,
     currency: currency === 'USD' ? 'USD' : 'VND',
-    expenseLimitMinor: expenseLimitMinor ?? null,
-    startDate: startDate || null,
-    endDate: endDate || null,
+    expenseLimitMinor:
+      expenseLimitMinor === null || expenseLimitMinor === undefined
+        ? null
+        : Math.round(expenseLimitMinor),
+    startDate: startDate && isSafeDateString(startDate) ? startDate : null,
+    endDate: endDate && isSafeDateString(endDate) ? endDate : null,
     ownerId: user.id,
     treasurerId: user.id,
     inviteToken: randomHex(16),
@@ -1048,19 +1272,36 @@ apiApp.patch('/api/projects/:id/settings', requireAuthMiddleware, async (c) => {
     startDate?: string | null;
     endDate?: string | null;
   };
-  if (name !== undefined && !name.trim()) {
-    return jsonError(c, 400, 'INVALID_INPUT', 'Tên dự án không được để trống');
+  if (name !== undefined && (!name.trim() || name.trim().length > 120)) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Tên dự án không hợp lệ (1–120 ký tự)');
   }
-  if (expenseLimitMinor !== undefined && expenseLimitMinor !== null && expenseLimitMinor <= 0) {
+  if (
+    expenseLimitMinor !== undefined &&
+    expenseLimitMinor !== null &&
+    !isSafePositiveAmount(expenseLimitMinor)
+  ) {
     return jsonError(c, 400, 'INVALID_INPUT', 'Hạn mức phải lớn hơn 0');
   }
 
   const oldLimit = project.expenseLimitMinor;
   if (name) project.name = name.trim();
-  if (expenseLimitMinor !== undefined) project.expenseLimitMinor = expenseLimitMinor;
-  if (categories?.length) project.categories = categories;
-  if (startDate !== undefined) project.startDate = startDate;
-  if (endDate !== undefined) project.endDate = endDate;
+  if (expenseLimitMinor !== undefined) {
+    project.expenseLimitMinor =
+      expenseLimitMinor === null ? null : Math.round(expenseLimitMinor);
+  }
+  if (Array.isArray(categories) && categories.length) {
+    const cleanCats = categories
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .map((x) => x.trim().slice(0, 60))
+      .slice(0, 30);
+    if (cleanCats.length) project.categories = cleanCats;
+  }
+  if (startDate !== undefined) {
+    project.startDate = startDate && isSafeDateString(startDate) ? startDate : null;
+  }
+  if (endDate !== undefined) {
+    project.endDate = endDate && isSafeDateString(endDate) ? endDate : null;
+  }
   project.updatedAt = new Date().toISOString();
 
   let overLimitCount = 0;
@@ -1084,7 +1325,7 @@ apiApp.patch('/api/projects/:id/settings', requireAuthMiddleware, async (c) => {
   }
 
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'project', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'project', user.id);
   return c.json({ project, overLimitCount });
 });
 
@@ -1118,7 +1359,7 @@ apiApp.post('/api/projects/:id/status', requireAuthMiddleware, async (c) => {
   };
   addLog(db, project.id, user, 'settings', 'Chuyển trạng thái dự án', labelMap[status]);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'project', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'project', user.id);
   return c.json({ project });
 });
 
@@ -1133,7 +1374,7 @@ apiApp.post('/api/projects/:id/request-delete', requireAuthMiddleware, async (c)
   project.deleteRequestedAt = new Date().toISOString();
   addLog(db, project.id, user, 'settings', 'Yêu cầu xóa dự án (chờ 7 ngày)', project.name);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'project', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'project', user.id);
   return c.json({ project });
 });
 
@@ -1149,7 +1390,7 @@ apiApp.post('/api/projects/:id/restore-delete', requireAuthMiddleware, async (c)
   project.statusBeforeDelete = null;
   addLog(db, project.id, user, 'settings', 'Khôi phục dự án từ trạng thái chờ xóa', project.name);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'project', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'project', user.id);
   return c.json({ project });
 });
 
@@ -1215,7 +1456,7 @@ apiApp.post('/api/projects/:id/backups/:backupId/restore', requireAuthMiddleware
 
   addLog(db, project.id, user, 'settings', 'Khôi phục dữ liệu tài chính từ sao lưu', bk.label);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'project', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'project', user.id);
   return c.json({ ok: true });
 });
 
@@ -1320,7 +1561,7 @@ apiApp.post('/api/join/:token', requireAuthMiddleware, async (c) => {
     }
   }
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: proj.id, scope: 'members', actorId: user.id });
+  emitProjectEvent(c, db, proj.id, 'members', user.id);
   return c.json({ joinRequest: jr });
 });
 
@@ -1335,7 +1576,7 @@ apiApp.post('/api/projects/:id/invite/regenerate', requireAuthMiddleware, async 
   project.inviteRevokedAt = null;
   addLog(db, project.id, user, 'member', 'Tạo mã QR mời mới', project.name);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'members', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'members', user.id);
   return c.json({ inviteToken: project.inviteToken });
 });
 
@@ -1349,7 +1590,7 @@ apiApp.post('/api/projects/:id/invite/revoke', requireAuthMiddleware, async (c) 
   project.inviteRevokedAt = new Date().toISOString();
   addLog(db, project.id, user, 'member', 'Thu hồi mã QR mời', project.name);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'members', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'members', user.id);
   return c.json({ ok: true });
 });
 
@@ -1370,6 +1611,9 @@ apiApp.post('/api/projects/:id/join-requests/:reqId/review', requireAuthMiddlewa
     return jsonError(c, 409, 'ALREADY_PROCESSED', 'Yêu cầu này đã được xử lý trước đó');
   }
   const { decision } = (await c.req.json()) as { decision: 'approve' | 'reject' };
+  if (decision !== 'approve' && decision !== 'reject') {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Quyết định duyệt không hợp lệ');
+  }
   if (decision === 'approve' && project.status === 'ended') {
     return jsonError(c, 400, 'PROJECT_ENDED', 'Dự án đã kết thúc, không thể thêm thành viên');
   }
@@ -1415,7 +1659,7 @@ apiApp.post('/api/projects/:id/join-requests/:reqId/review', requireAuthMiddlewa
   }
 
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'members', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'members', user.id, [jr.userId]);
   return c.json({ ok: true });
 });
 
@@ -1448,7 +1692,7 @@ apiApp.patch('/api/projects/:id/members/:memberId/role', requireAuthMiddleware, 
     `${targetName} → ${role === 'admin' ? 'Quản trị viên' : 'Thành viên'}`
   );
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'members', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'members', user.id);
   return c.json({ ok: true });
 });
 
@@ -1507,7 +1751,7 @@ apiApp.post('/api/projects/:id/members/:memberId/remove', requireAuthMiddleware,
   const targetName = db.users[targetId]?.displayName ?? targetId;
   addLog(db, project.id, user, 'member', isSelfLeave ? 'Rời dự án' : 'Xóa thành viên', targetName);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'members', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'members', user.id, [targetId]);
   return c.json({ ok: true });
 });
 
@@ -1532,7 +1776,7 @@ apiApp.post('/api/projects/:id/transfer-ownership', requireAuthMiddleware, async
   const newName = db.users[newOwnerId]?.displayName ?? newOwnerId;
   addLog(db, project.id, user, 'role', 'Chuyển quyền sở hữu dự án', `${user.displayName} → ${newName}`);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'members', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'members', user.id);
   return c.json({ ok: true, stillTreasurer: project.treasurerId === user.id });
 });
 
@@ -1549,8 +1793,8 @@ apiApp.get('/api/projects/:id/members/:memberId/qr', requireAuthMiddleware, (c) 
   const targetUser = db.users[memberId];
   return c.json({
     displayName: targetUser?.deletedAt ? 'Thành viên đã xóa tài khoản' : targetUser?.displayName ?? 'Thành viên',
-    qrDataUrl: targetUser?.qrDataUrl ?? null,
-    qrUpdatedAt: targetUser?.qrUpdatedAt ?? null,
+    qrDataUrl: targetUser?.deletedAt ? null : targetUser?.qrDataUrl ?? null,
+    qrUpdatedAt: targetUser?.deletedAt ? null : targetUser?.qrUpdatedAt ?? null,
   });
 });
 
@@ -1590,9 +1834,14 @@ apiApp.post('/api/projects/:id/expenses', requireAuthMiddleware, async (c) => {
     if (existing) return c.json({ expense: existing, deduplicated: true });
   }
 
-  if (!title?.trim()) return jsonError(c, 400, 'INVALID_INPUT', 'Nhập nội dung khoản chi');
-  if (!amountMinor || amountMinor <= 0) {
+  if (!title?.trim() || title.trim().length > 200) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Nội dung khoản chi không hợp lệ (1–200 ký tự)');
+  }
+  if (!isSafePositiveAmount(amountMinor)) {
     return jsonError(c, 400, 'INVALID_INPUT', 'Số tiền phải lớn hơn 0');
+  }
+  if (spentOn && !isSafeDateString(spentOn)) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Ngày chi không hợp lệ');
   }
   if (project.expenseLimitMinor !== null && amountMinor > project.expenseLimitMinor) {
     return jsonError(c, 400, 'EXPENSE_OVER_LIMIT', 'Số tiền vượt hạn mức mỗi khoản chi');
@@ -1614,16 +1863,26 @@ apiApp.post('/api/projects/:id/expenses', requireAuthMiddleware, async (c) => {
   if (!activeIds.has(payerId) || participantIds.some((pid) => !activeIds.has(pid))) {
     return jsonError(c, 400, 'INVALID_INPUT', 'Chỉ có thể chọn thành viên đang hoạt động');
   }
-  if (attachments && attachments.length > 3) {
-    return jsonError(c, 400, 'ATTACHMENT_LIMIT', 'Tối đa 3 ảnh chứng từ cho mỗi khoản chi');
+  if (attachments !== undefined) {
+    if (Array.isArray(attachments) && attachments.length > 3) {
+      return jsonError(c, 400, 'ATTACHMENT_LIMIT', 'Tối đa 3 ảnh chứng từ cho mỗi khoản chi');
+    }
+    if (!validateAttachmentsList(attachments)) {
+      return jsonError(c, 400, 'INVALID_INPUT', 'Ảnh chứng từ không hợp lệ (chỉ hỗ trợ PNG/JPEG/WEBP)');
+    }
   }
   if (companionCounts !== undefined && companionCounts !== null) {
     if (typeof companionCounts !== 'object' || Array.isArray(companionCounts)) {
       return jsonError(c, 400, 'INVALID_INPUT', 'Số người đi kèm không hợp lệ');
     }
     for (const val of Object.values(companionCounts)) {
-      if (typeof val !== 'number' || !Number.isInteger(val) || val < 0) {
-        return jsonError(c, 400, 'INVALID_INPUT', 'Số người đi kèm phải là số nguyên không âm');
+      if (
+        typeof val !== 'number' ||
+        !Number.isInteger(val) ||
+        val < 0 ||
+        val > MAX_COMPANIONS_PER_MEMBER
+      ) {
+        return jsonError(c, 400, 'INVALID_INPUT', 'Số người đi kèm phải là số nguyên từ 0 đến 100');
       }
     }
   }
@@ -1637,7 +1896,7 @@ apiApp.post('/api/projects/:id/expenses', requireAuthMiddleware, async (c) => {
     projectId: project.id,
     spentOn: spentOn || now.slice(0, 10),
     title: title.trim(),
-    category: category || project.categories[0] || 'Chi phí khác',
+    category: (category || project.categories[0] || 'Chi phí khác').slice(0, 60),
     amountMinor: Math.round(amountMinor),
     payerId,
     participantIds: dedupedParticipants,
@@ -1669,7 +1928,7 @@ apiApp.post('/api/projects/:id/expenses', requireAuthMiddleware, async (c) => {
   }
 
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'expenses', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'expenses', user.id);
   return c.json({ expense: exp });
 });
 
@@ -1705,9 +1964,14 @@ apiApp.put('/api/projects/:id/expenses/:expId', requireAuthMiddleware, async (c)
       companionCounts?: Record<string, number>;
       attachments?: Expense['attachments'];
     };
-  if (!title?.trim()) return jsonError(c, 400, 'INVALID_INPUT', 'Nhập nội dung khoản chi');
-  if (!amountMinor || amountMinor <= 0) {
+  if (!title?.trim() || title.trim().length > 200) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Nội dung khoản chi không hợp lệ (1–200 ký tự)');
+  }
+  if (!isSafePositiveAmount(amountMinor)) {
     return jsonError(c, 400, 'INVALID_INPUT', 'Số tiền phải lớn hơn 0');
+  }
+  if (spentOn && !isSafeDateString(spentOn)) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Ngày chi không hợp lệ');
   }
   if (
     project.expenseLimitMinor !== null &&
@@ -1736,16 +2000,26 @@ apiApp.put('/api/projects/:id/expenses/:expId', requireAuthMiddleware, async (c)
       return jsonError(c, 400, 'INVALID_INPUT', 'Không thể thêm thành viên đã rời dự án');
     }
   }
-  if (attachments && attachments.length > 3) {
-    return jsonError(c, 400, 'ATTACHMENT_LIMIT', 'Tối đa 3 ảnh chứng từ');
+  if (attachments !== undefined) {
+    if (Array.isArray(attachments) && attachments.length > 3) {
+      return jsonError(c, 400, 'ATTACHMENT_LIMIT', 'Tối đa 3 ảnh chứng từ');
+    }
+    if (!validateAttachmentsList(attachments)) {
+      return jsonError(c, 400, 'INVALID_INPUT', 'Ảnh chứng từ không hợp lệ (chỉ hỗ trợ PNG/JPEG/WEBP)');
+    }
   }
   if (companionCounts !== undefined && companionCounts !== null) {
     if (typeof companionCounts !== 'object' || Array.isArray(companionCounts)) {
       return jsonError(c, 400, 'INVALID_INPUT', 'Số người đi kèm không hợp lệ');
     }
     for (const val of Object.values(companionCounts)) {
-      if (typeof val !== 'number' || !Number.isInteger(val) || val < 0) {
-        return jsonError(c, 400, 'INVALID_INPUT', 'Số người đi kèm phải là số nguyên không âm');
+      if (
+        typeof val !== 'number' ||
+        !Number.isInteger(val) ||
+        val < 0 ||
+        val > MAX_COMPANIONS_PER_MEMBER
+      ) {
+        return jsonError(c, 400, 'INVALID_INPUT', 'Số người đi kèm phải là số nguyên từ 0 đến 100');
       }
     }
   }
@@ -1755,7 +2029,7 @@ apiApp.put('/api/projects/:id/expenses/:expId', requireAuthMiddleware, async (c)
 
   exp.spentOn = spentOn || exp.spentOn;
   exp.title = title.trim();
-  exp.category = category || exp.category;
+  exp.category = (category || exp.category).slice(0, 60);
   exp.amountMinor = Math.round(amountMinor);
   exp.payerId = payerId;
   exp.participantIds = dedupedParticipants;
@@ -1770,7 +2044,7 @@ apiApp.put('/api/projects/:id/expenses/:expId', requireAuthMiddleware, async (c)
 
   addLog(db, project.id, user, 'expense', 'Sửa khoản chi', exp.title);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'expenses', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'expenses', user.id);
   return c.json({ expense: exp });
 });
 
@@ -1799,7 +2073,7 @@ apiApp.delete('/api/projects/:id/expenses/:expId', requireAuthMiddleware, async 
   project.updatedAt = new Date().toISOString();
   addLog(db, project.id, user, 'expense', 'Xóa khoản chi', exp.title);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'expenses', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'expenses', user.id);
   return c.json({ ok: true });
 });
 
@@ -1815,7 +2089,7 @@ apiApp.post('/api/projects/:id/expenses/:expId/unlock', requireAuthMiddleware, a
   exp.lockedAt = null;
   addLog(db, project.id, user, 'expense', 'Mở khóa khoản chi', exp.title);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'expenses', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'expenses', user.id);
   return c.json({ expense: exp });
 });
 
@@ -1861,11 +2135,19 @@ apiApp.post('/api/projects/:id/fund', requireAuthMiddleware, async (c) => {
   if (!['advance', 'deposit', 'refund'].includes(kind)) {
     return jsonError(c, 400, 'INVALID_INPUT', 'Loại giao dịch không hợp lệ');
   }
-  if (!amountMinor || amountMinor <= 0) {
+  if (!db.members.some((m) => m.projectId === project.id && m.userId === memberId)) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Thành viên không thuộc dự án này');
+  }
+  if (!isSafePositiveAmount(amountMinor)) {
     return jsonError(c, 400, 'INVALID_INPUT', 'Số tiền phải lớn hơn 0');
   }
-  if (!note?.trim()) {
-    return jsonError(c, 400, 'INVALID_INPUT', 'Ghi chú là bắt buộc cho mọi giao dịch quỹ');
+  if (!note?.trim() || note.trim().length > 500) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Ghi chú không hợp lệ (1–500 ký tự)');
+  }
+  if (attachmentDataUrl !== undefined && attachmentDataUrl !== null && attachmentDataUrl !== '') {
+    if (!isSafeImageDataUrl(attachmentDataUrl)) {
+      return jsonError(c, 400, 'INVALID_INPUT', 'Ảnh chứng từ không hợp lệ (chỉ hỗ trợ PNG/JPEG/WEBP)');
+    }
   }
 
   const now = new Date().toISOString();
@@ -1898,7 +2180,7 @@ apiApp.post('/api/projects/:id/fund', requireAuthMiddleware, async (c) => {
   );
 
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'fund', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'fund', user.id);
   return c.json({ transaction: ft });
 });
 
@@ -1924,12 +2206,8 @@ apiApp.put('/api/projects/:id/initial-fund', requireAuthMiddleware, async (c) =>
   }
 
   const { initialFundMinor } = (await c.req.json()) as { initialFundMinor: number };
-  if (
-    typeof initialFundMinor !== 'number' ||
-    !Number.isFinite(initialFundMinor) ||
-    initialFundMinor < 0
-  ) {
-    return jsonError(c, 400, 'INVALID_INPUT', 'Quỹ gốc phải là số tiền không âm');
+  if (!isSafeNonNegativeAmount(initialFundMinor)) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Quỹ gốc phải là số tiền không âm hợp lệ');
   }
 
   const normalized = Math.round(initialFundMinor);
@@ -1946,7 +2224,7 @@ apiApp.put('/api/projects/:id/initial-fund', requireAuthMiddleware, async (c) =>
     `${normalized.toLocaleString('vi-VN')} ${project.currency}`
   );
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'fund', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'fund', user.id);
   return c.json({ project });
 });
 
@@ -2018,7 +2296,7 @@ apiApp.post('/api/projects/:id/settlement/confirm', requireAuthMiddleware, async
   );
 
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'settlement', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'settlement', user.id);
   return c.json({ ok: true });
 });
 
@@ -2030,8 +2308,9 @@ apiApp.post('/api/projects/:id/settlement/remind', requireAuthMiddleware, async 
     return jsonError(c, 403, 'NOT_AUTHORIZED', 'Chỉ Thủ quỹ được gửi nhắc thanh toán');
   }
   const { memberId } = (await c.req.json()) as { memberId: string };
+  const isMember = db.members.some((m) => m.projectId === project.id && m.userId === memberId);
   const target = db.users[memberId];
-  if (!target) return jsonError(c, 404, 'INVALID_INPUT', 'Không tìm thấy thành viên');
+  if (!isMember || !target) return jsonError(c, 404, 'INVALID_INPUT', 'Không tìm thấy thành viên trong dự án');
 
   addNotification(
     db,
@@ -2044,7 +2323,7 @@ apiApp.post('/api/projects/:id/settlement/remind', requireAuthMiddleware, async 
   );
   addLog(db, project.id, user, 'settlement', 'Gửi nhắc thanh toán', target.displayName);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'notifications', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'notifications', user.id, [memberId]);
   return c.json({ ok: true });
 });
 
@@ -2102,7 +2381,7 @@ apiApp.post('/api/projects/:id/handover/start', requireAuthMiddleware, async (c)
     'handover'
   );
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'project', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'project', user.id);
   return c.json({ handover });
 });
 
@@ -2118,6 +2397,9 @@ apiApp.post('/api/projects/:id/handover/:handoverId/step', requireAuthMiddleware
   const { action } = (await c.req.json()) as {
     action: 'reconcile' | 'confirm_old' | 'confirm_new' | 'cancel';
   };
+  if (!['reconcile', 'confirm_old', 'confirm_new', 'cancel'].includes(action)) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Thao tác bàn giao không hợp lệ');
+  }
   const now = new Date().toISOString();
 
   if (action === 'cancel') {
@@ -2138,8 +2420,8 @@ apiApp.post('/api/projects/:id/handover/:handoverId/step', requireAuthMiddleware
     if (!h.reconciledAt) return jsonError(c, 400, 'INVALID_INPUT', 'Cần đối chiếu số dư trước');
     h.fromConfirmedAt = now;
   } else if (action === 'confirm_new') {
-    if (user.id !== h.toUserId && user.id !== project.ownerId) {
-      return jsonError(c, 403, 'NOT_AUTHORIZED', 'Chỉ Thủ quỹ mới xác nhận tiếp nhận');
+    if (user.id !== h.toUserId) {
+      return jsonError(c, 403, 'NOT_AUTHORIZED', 'Chỉ Thủ quỹ mới được xác nhận tiếp nhận');
     }
     if (!h.fromConfirmedAt) {
       return jsonError(c, 400, 'INVALID_INPUT', 'Thủ quỹ cũ chưa xác nhận bàn giao');
@@ -2163,7 +2445,7 @@ apiApp.post('/api/projects/:id/handover/:handoverId/step', requireAuthMiddleware
   }
 
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'project', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'project', user.id);
   return c.json({ handover: h, project });
 });
 
@@ -2177,7 +2459,7 @@ apiApp.post('/api/projects/:id/fund/reconcile-confirm', requireAuthMiddleware, a
   project.fundUnreconciled = false;
   addLog(db, project.id, user, 'handover', 'Xác nhận đối chiếu số dư quỹ sau can thiệp quản trị', project.name);
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId: project.id, scope: 'fund', actorId: user.id });
+  emitProjectEvent(c, db, project.id, 'fund', user.id);
   return c.json({ project });
 });
 
@@ -2247,9 +2529,16 @@ apiApp.post('/api/feedback', requireAuthMiddleware, async (c) => {
     body: string;
     attachments?: string[];
   };
-  if (!body?.trim()) return jsonError(c, 400, 'INVALID_INPUT', 'Nhập mô tả góp ý hoặc lỗi');
-  if (attachments && attachments.length > 3) {
-    return jsonError(c, 400, 'ATTACHMENT_LIMIT', 'Tối đa 3 ảnh đính kèm');
+  if (!body?.trim() || body.trim().length > 4000) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Mô tả góp ý hoặc lỗi không hợp lệ (1–4000 ký tự)');
+  }
+  if (attachments !== undefined) {
+    if (!Array.isArray(attachments) || attachments.length > 3) {
+      return jsonError(c, 400, 'ATTACHMENT_LIMIT', 'Tối đa 3 ảnh đính kèm');
+    }
+    if (attachments.some((src) => !isSafeImageDataUrl(src))) {
+      return jsonError(c, 400, 'INVALID_INPUT', 'Ảnh đính kèm không hợp lệ (chỉ hỗ trợ PNG/JPEG/WEBP)');
+    }
   }
   const code = 'FB-' + (1050 + db.feedbacks.length);
   const fb: FeedbackItem = {
@@ -2303,7 +2592,9 @@ apiApp.post('/api/admin/reassign-roles', requireAuthMiddleware, async (c) => {
   };
   const project = db.projects[projectId];
   if (!project) return jsonError(c, 404, 'INVALID_INPUT', 'Không tìm thấy dự án');
-  if (!reason?.trim()) return jsonError(c, 400, 'INVALID_INPUT', 'Nhập lý do can thiệp quản trị');
+  if (!reason?.trim() || reason.trim().length > 500) {
+    return jsonError(c, 400, 'INVALID_INPUT', 'Nhập lý do can thiệp quản trị (1–500 ký tự)');
+  }
 
   const activeMembers = db.members.filter((m) => m.projectId === projectId && m.status === 'active');
   if (newOwnerId) {
@@ -2334,6 +2625,6 @@ apiApp.post('/api/admin/reassign-roles', requireAuthMiddleware, async (c) => {
     );
   }
   await c.env.persistDb(db);
-  c.env.broadcastEvent?.({ projectId, scope: 'project', actorId: user.id });
+  emitProjectEvent(c, db, projectId, 'project', user.id);
   return c.json({ ok: true });
 });

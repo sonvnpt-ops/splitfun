@@ -146,7 +146,13 @@ export const FeedbackPage: React.FC<FeedbackPageProps> = ({
             <label className="min-h-[44px] px-4 rounded-xl border border-[var(--sf-border)] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:bg-[var(--sf-surface-subtle)]">
               <ImagePlus className="w-4 h-4" />
               {isEn ? 'Attach images (max 3, 5 MB)' : 'Đính kèm ảnh (tối đa 3, 5 MB)'}
-              <input type="file" accept="image/*" multiple hidden onChange={handlePick} />
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                multiple
+                hidden
+                onChange={handlePick}
+              />
             </label>
           )}
         </div>

@@ -282,8 +282,6 @@ create policy "profiles_select_self_or_coproject" on public.profiles
   );
 
 drop policy if exists "profiles_update_self" on public.profiles;
-create policy "profiles_update_self" on public.profiles
-  for update using (id = auth.uid()) with check (id = auth.uid());
 
 drop policy if exists "projects_select_members" on public.projects;
 create policy "projects_select_members" on public.projects
@@ -337,7 +335,8 @@ grant usage on schema public to postgres, anon, authenticated, service_role;
 grant all privileges on all tables in schema public to postgres, service_role;
 grant all privileges on all sequences in schema public to postgres, service_role;
 grant all privileges on all routines in schema public to postgres, service_role;
-grant select, insert, update, delete on all tables in schema public to authenticated;
+revoke insert, update, delete on all tables in schema public from anon, authenticated;
+grant select on all tables in schema public to authenticated;
 
 -- Reload PostgREST schema cache immediately
 notify pgrst, 'reload schema';

@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Database, KeyRound, Mail } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
+import { isSafeOAuthUrl } from '../shared/validation';
 import type { Locale, UserProfile } from '../shared/types';
 
 interface AuthPageProps {
@@ -34,6 +35,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [emailSentNotice, setEmailSentNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const popupRef = useRef<Window | null>(null);
 
   const isEn = locale === 'en';
 
@@ -62,16 +64,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   useEffect(() => {
     const onMessage = async (event: MessageEvent) => {
-      const origin = event.origin || '';
-      const allowedOrigin =
-        origin === window.location.origin ||
-        origin.endsWith('.run.app') ||
-        origin.includes('localhost');
-      if (!allowedOrigin) return;
+      if (event.origin !== window.location.origin) return;
+      if (popupRef.current && event.source !== popupRef.current) return;
       const payload = event.data as
         | { type?: string; accessToken?: string; code?: string; error?: string }
         | undefined;
       if (!payload || payload.type !== 'splitfun-oauth') return;
+      popupRef.current = null;
 
       if (payload.error) {
         setLoading(false);
@@ -128,6 +127,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     try {
       if (supabaseEnabled) {
         const { url } = await api.getOAuthUrl(provider);
+        if (!isSafeOAuthUrl(url)) {
+          throw new Error(
+            isEn ? 'Invalid OAuth redirect URL returned by server.' : 'URL đăng nhập OAuth không hợp lệ.'
+          );
+        }
         const popup = window.open(url, 'splitfun_oauth_popup', 'width=540,height=680');
         if (!popup) {
           setLoading(false);
@@ -138,9 +142,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           );
           return;
         }
+        popupRef.current = popup;
         const timer = window.setInterval(() => {
           if (popup.closed) {
             window.clearInterval(timer);
+            if (popupRef.current === popup) popupRef.current = null;
             setLoading(false);
           }
         }, 500);

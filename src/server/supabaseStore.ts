@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient, type User as SupabaseUser } from '@supabase/supabase-js';
 import { normalizeCompanionCounts } from '../shared/finance';
+import { sanitizeAvatarUrl } from '../shared/validation';
 import type {
   ActivityLog,
   AuthProvider,
@@ -162,9 +163,8 @@ function extractSupabaseAvatarUrl(su: SupabaseUser): string | undefined {
   const meta = (su.user_metadata || {}) as Record<string, unknown>;
   const candidates = [meta.avatar_url, meta.picture];
   for (const raw of candidates) {
-    if (typeof raw === 'string' && raw.trim()) {
-      return raw.trim();
-    }
+    const safe = sanitizeAvatarUrl(raw);
+    if (safe) return safe;
   }
   return undefined;
 }
@@ -498,7 +498,7 @@ function rowToProfile(r: Record<string, unknown>): UserProfile {
     displayName: String(r.display_name || 'Thành viên'),
     email: String(r.email || ''),
     provider: normalizeProvider(r.provider),
-    avatarUrl: typeof r.avatar_url === 'string' ? r.avatar_url : undefined,
+    avatarUrl: sanitizeAvatarUrl(r.avatar_url),
     qrDataUrl: typeof r.qr_data_url === 'string' ? r.qr_data_url : null,
     qrUpdatedAt: typeof r.qr_updated_at === 'string' ? r.qr_updated_at : null,
     locale: (r.locale === 'en' ? 'en' : 'vi') as Locale,

@@ -54,40 +54,64 @@ function createWorkerBindings(env: WorkerEnv): ApiHostBindings {
   };
 }
 
+function withSecurityHeaders(res: Response): Response {
+  const headers = new Headers(res.headers);
+  if (!headers.has('X-Content-Type-Options')) {
+    headers.set('X-Content-Type-Options', 'nosniff');
+  }
+  if (!headers.has('Referrer-Policy')) {
+    headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  }
+  if (!headers.has('Permissions-Policy')) {
+    headers.set('Permissions-Policy', 'geolocation=(), microphone=()');
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/events') {
-      const token = url.searchParams.get('token') || '';
+      const auth = request.headers.get('authorization') || '';
+      if (!auth.startsWith('Bearer ')) {
+        return withSecurityHeaders(new Response(null, { status: 401 }));
+      }
+      const token = auth.slice(7).trim();
       const bindings = createWorkerBindings(env);
       try {
         const resolved = await resolveAuthUserFromToken(token, bindings);
         if (!resolved) {
-          return new Response(null, { status: 401 });
+          return withSecurityHeaders(new Response(null, { status: 401 }));
         }
         const body = `data: ${JSON.stringify({ scope: 'connected', mode: 'poll' })}\n\n`;
-        return new Response(body, {
-          status: 200,
-          headers: {
-            'Content-Type': 'text/event-stream; charset=utf-8',
-            'Cache-Control': 'no-cache',
-          },
-        });
+        return withSecurityHeaders(
+          new Response(body, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'Cache-Control': 'no-cache, no-store',
+            },
+          })
+        );
       } catch {
-        return new Response(null, { status: 401 });
+        return withSecurityHeaders(new Response(null, { status: 401 }));
       }
     }
 
     if (url.pathname.startsWith('/api/')) {
       const bindings = createWorkerBindings(env);
-      return apiApp.fetch(request, bindings);
+      return withSecurityHeaders(await apiApp.fetch(request, bindings));
     }
 
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      return withSecurityHeaders(await env.ASSETS.fetch(request));
     }
 
-    return new Response('Not Found', { status: 404 });
+    return withSecurityHeaders(new Response('Not Found', { status: 404 }));
   },
 };

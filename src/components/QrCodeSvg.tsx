@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import QRCode from 'qrcode';
 import { AlertTriangle, Share2 } from 'lucide-react';
 import { daysSince, formatDateTime } from '../lib/format';
+import { isSafeImageDataUrl } from '../shared/validation';
 import type { Locale } from '../shared/types';
 import { Modal } from './Modal';
 
@@ -53,14 +54,15 @@ export const PersonalQrModal: React.FC<PersonalQrModalProps> = ({
   onClose,
   onToast,
 }) => {
+  const safeQrDataUrl = isSafeImageDataUrl(qrDataUrl) ? qrDataUrl : null;
   const daysAgo = daysSince(qrUpdatedAt);
   const showRecentWarning = daysAgo !== null && daysAgo < 7;
 
   const handleShare = async () => {
-    if (!qrDataUrl) return;
+    if (!safeQrDataUrl) return;
     try {
       if (navigator.share) {
-        const blob = await (await fetch(qrDataUrl)).blob();
+        const blob = await (await fetch(safeQrDataUrl)).blob();
         const file = new File([blob], `qr-${displayName}.png`, { type: blob.type || 'image/png' });
         await navigator.share({
           title: `QR nhận tiền — ${displayName}`,
@@ -98,10 +100,10 @@ export const PersonalQrModal: React.FC<PersonalQrModalProps> = ({
           </div>
         )}
 
-        {qrDataUrl ? (
+        {safeQrDataUrl ? (
           <div className="flex flex-col items-center gap-3">
             <img
-              src={qrDataUrl}
+              src={safeQrDataUrl}
               alt={`QR nhận tiền của ${displayName}`}
               referrerPolicy="no-referrer"
               className="w-60 h-60 object-contain rounded-xl border border-[var(--sf-border)] bg-white p-2"

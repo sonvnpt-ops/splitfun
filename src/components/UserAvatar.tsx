@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { sanitizeAvatarUrl } from '../shared/validation';
 
 interface UserAvatarProps {
   name: string;
@@ -21,7 +22,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     setImgFailed(false);
   }, [avatarUrl]);
 
-  const cleanUrl = avatarUrl?.trim() || '';
+  const cleanUrl = sanitizeAvatarUrl(avatarUrl) || '';
   const initial = (name || '?').trim().charAt(0).toUpperCase() || '?';
 
   if (cleanUrl && !imgFailed) {

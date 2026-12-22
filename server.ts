@@ -111,8 +111,23 @@ type SseClient = { res: ExpressResponse; userId: string };
 const sseClients = new Set<SseClient>();
 
 function broadcastEvent(payload: BroadcastPayload) {
-  const data = JSON.stringify({ ...payload, timestamp: Date.now() });
+  const allowed = payload.recipientUserIds
+    ? new Set(payload.recipientUserIds)
+    : payload.projectId
+    ? new Set(
+        db.members
+          .filter((m) => m.projectId === payload.projectId)
+          .map((m) => m.userId)
+      )
+    : null;
+  const data = JSON.stringify({
+    projectId: payload.projectId,
+    scope: payload.scope,
+    actorId: payload.actorId,
+    timestamp: Date.now(),
+  });
   for (const client of sseClients) {
+    if (allowed && !allowed.has(client.userId)) continue;
     try {
       client.res.write(`data: ${data}\n\n`);
     } catch {
@@ -143,15 +158,24 @@ const nodeBindings: ApiHostBindings = {
 async function startServer() {
   const app = express();
 
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
+    next();
+  });
+
   app.get('/api/events', async (req: ExpressRequest, res: ExpressResponse) => {
     try {
-      const token = String(req.query.token || '');
+      const auth = String(req.headers.authorization || '');
+      if (!auth.startsWith('Bearer ')) return res.status(401).end();
+      const token = auth.slice(7).trim();
       const resolved = await resolveAuthUserFromToken(token, nodeBindings);
       if (!resolved) return res.status(401).end();
 
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
+        'Cache-Control': 'no-cache, no-store',
         Connection: 'keep-alive',
       });
       res.write(`data: ${JSON.stringify({ scope: 'connected' })}\n\n`);

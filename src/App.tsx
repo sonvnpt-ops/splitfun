@@ -232,7 +232,7 @@ export default function App() {
     }
   }, [screen, reportToken, user]);
 
-  // Real-time SSE listener with 400ms debounce (R-3.4) & serverless poll fallback
+  // Real-time SSE listener via Authorization header with 400ms debounce & serverless poll fallback
   useEffect(() => {
     if (!user || isOffline) return;
     const token = getSessionToken();
@@ -241,7 +241,8 @@ export default function App() {
     let closed = false;
     let debounceTimer: number | null = null;
     let pollTimer: number | null = null;
-    const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+    let retryTimer: number | null = null;
+    let activeController: AbortController | null = null;
 
     const triggerRefresh = () => {
       if (closed) return;
@@ -261,9 +262,9 @@ export default function App() {
       }, 15_000);
     };
 
-    es.onmessage = (ev) => {
+    const handleEventData = (rawData: string) => {
       try {
-        const msg = JSON.parse(ev.data) as {
+        const msg = JSON.parse(rawData) as {
           projectId?: string;
           scope?: string;
           actorId?: string;
@@ -271,12 +272,13 @@ export default function App() {
         };
         if (msg.scope === 'connected') {
           if (msg.mode === 'poll') {
-            es.close();
+            activeController?.abort();
             startPolling();
+            return true;
           }
-          return;
+          return false;
         }
-        if (msg.actorId === user.id) return;
+        if (msg.actorId === user.id) return false;
         if (debounceTimer) window.clearTimeout(debounceTimer);
         debounceTimer = window.setTimeout(() => {
           loadProjects();
@@ -286,15 +288,74 @@ export default function App() {
           }
         }, 400);
       } catch {
-        // ignore
+        // ignore malformed event payload
+      }
+      return false;
+    };
+
+    const connectStream = async () => {
+      if (closed) return;
+      const controller = new AbortController();
+      activeController = controller;
+      try {
+        const res = await fetch('/api/events', {
+          method: 'GET',
+          headers: {
+            Accept: 'text/event-stream',
+            Authorization: `Bearer ${token}`,
+          },
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          if (res.status !== 401 && !closed) {
+            startPolling();
+          }
+          return;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let switchedToPoll = false;
+
+        while (!closed) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            const lines = frame.split('\n');
+            const dataLines = lines
+              .filter((line) => line.startsWith('data:'))
+              .map((line) => line.slice(5).trim());
+            if (!dataLines.length) continue;
+            if (handleEventData(dataLines.join('\n'))) {
+              switchedToPoll = true;
+              break;
+            }
+          }
+          if (switchedToPoll) break;
+        }
+
+        if (!closed && !switchedToPoll && pollTimer === null) {
+          retryTimer = window.setTimeout(connectStream, 5_000);
+        }
+      } catch {
+        if (!closed && !controller.signal.aborted && pollTimer === null) {
+          retryTimer = window.setTimeout(connectStream, 5_000);
+        }
       }
     };
+
+    void connectStream();
 
     return () => {
       closed = true;
       if (debounceTimer) window.clearTimeout(debounceTimer);
       if (pollTimer !== null) window.clearInterval(pollTimer);
-      es.close();
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      activeController?.abort();
     };
   }, [user, isOffline, activeProjectId, loadProjects, loadProjectDetail, loadNotifications]);
 
