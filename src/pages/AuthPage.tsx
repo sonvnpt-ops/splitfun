@@ -17,7 +17,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onLocaleChange,
   onAuthenticated,
 }) => {
-  const [supabaseEnabled, setSupabaseEnabled] = useState(false);
+  const [supabaseEnabled, setSupabaseEnabled] = useState<boolean | null>(null);
   const [oauthProviders, setOauthProviders] = useState<{
     email: boolean;
     google: boolean;
@@ -110,22 +110,41 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   const handleOAuth = async (provider: 'google' | 'facebook') => {
     setError(null);
-    if (supabaseEnabled && configError) {
-      setError(configError);
-      return;
-    }
-    if (supabaseEnabled && !oauthProviders[provider]) {
-      const label = provider === 'google' ? 'Google' : 'Facebook';
-      setError(
-        isEn
-          ? `${label} sign-in is not enabled in your Supabase project yet. Enable ${label} under Supabase Dashboard → Authentication → Providers, or sign in with Email & Password below.`
-          : `Đăng nhập ${label} chưa được bật trên dự án Supabase. Hãy bật ${label} trong Supabase Dashboard → Authentication → Providers, hoặc đăng nhập bằng Email & Mật khẩu bên dưới.`
-      );
-      return;
-    }
     setLoading(true);
     try {
-      if (supabaseEnabled) {
+      let enabled = supabaseEnabled;
+      let providers = oauthProviders;
+      let currentConfigError = configError;
+
+      if (enabled === null) {
+        const cfg = await api.authConfig();
+        enabled = cfg.supabaseEnabled;
+        setSupabaseEnabled(cfg.supabaseEnabled);
+        if (cfg.providers) {
+          providers = cfg.providers;
+          setOauthProviders(cfg.providers);
+        }
+        currentConfigError = cfg.configError || null;
+        setConfigError(currentConfigError);
+      }
+
+      if (enabled && currentConfigError) {
+        setError(currentConfigError);
+        setLoading(false);
+        return;
+      }
+      if (enabled && !providers[provider]) {
+        const label = provider === 'google' ? 'Google' : 'Facebook';
+        setError(
+          isEn
+            ? `${label} sign-in is not enabled in your Supabase project yet. Enable ${label} under Supabase Dashboard → Authentication → Providers, or sign in with Email & Password below.`
+            : `Đăng nhập ${label} chưa được bật trên dự án Supabase. Hãy bật ${label} trong Supabase Dashboard → Authentication → Providers, hoặc đăng nhập bằng Email & Mật khẩu bên dưới.`
+        );
+        setLoading(false);
+        return;
+      }
+
+      if (enabled) {
         const { url } = await api.getOAuthUrl(provider);
         if (!isSafeOAuthUrl(url)) {
           throw new Error(
@@ -316,7 +335,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     disabled={loading}
                     onClick={() => handleOAuth('google')}
                     className={`min-h-[44px] px-4 rounded-xl border border-[var(--sf-border)] bg-[var(--sf-surface)] text-sm font-semibold text-[var(--sf-ink)] hover:bg-[var(--sf-surface-subtle)] transition-colors whitespace-nowrap shrink-0 ${
-                      supabaseEnabled && !oauthProviders.google ? 'opacity-70' : ''
+                      supabaseEnabled === true && !oauthProviders.google ? 'opacity-70' : ''
                     }`}
                   >
                     {isEn ? 'Continue with Google' : 'Tiếp tục với Google'}
@@ -326,13 +345,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     disabled={loading}
                     onClick={() => handleOAuth('facebook')}
                     className={`min-h-[44px] px-4 rounded-xl border border-[var(--sf-border)] bg-[var(--sf-surface)] text-sm font-semibold text-[var(--sf-ink)] hover:bg-[var(--sf-surface-subtle)] transition-colors whitespace-nowrap shrink-0 ${
-                      supabaseEnabled && !oauthProviders.facebook ? 'opacity-70' : ''
+                      supabaseEnabled === true && !oauthProviders.facebook ? 'opacity-70' : ''
                     }`}
                   >
                     {isEn ? 'Continue with Facebook' : 'Tiếp tục với Facebook'}
                   </button>
                 </div>
-                {supabaseEnabled && !configError && (!oauthProviders.google || !oauthProviders.facebook) && (
+                {supabaseEnabled === true && !configError && (!oauthProviders.google || !oauthProviders.facebook) && (
                   <p className="text-xs text-[var(--sf-muted)]">
                     {isEn
                       ? 'Note: Enable Google/Facebook in Supabase Authentication → Providers to activate social login.'
